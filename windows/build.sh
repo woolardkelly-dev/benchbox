@@ -17,7 +17,7 @@ res tray --manifest gui --file-description "BenchBox tray icon" --original-filen
 res setup --manifest cli --admin --file-description "BenchBox setup" --original-filename BenchBoxSetup.exe
 sed -i "s/Version   = \"[^\"]*\"/Version   = \"$V\"/" shared/shared.go
 export GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=local
-go build -trimpath -ldflags "-s -w -H windowsgui" -o setup/BenchBox.exe ./tray
-go build -trimpath -ldflags "-s -w" -o BenchBoxSetup.exe ./setup
+go build -trimpath -ldflags "-H windowsgui" -o setup/BenchBox.exe ./tray
+go build -trimpath -o BenchBoxSetup.exe ./setup
 rm -f setup/BenchBox.exe
 ls -l BenchBoxSetup.exe

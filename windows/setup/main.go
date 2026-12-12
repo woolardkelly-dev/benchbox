@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"benchbox/windows/shared"
@@ -58,7 +57,7 @@ func main() {
 	case strings.Contains(arg, "uninstall"):
 		err = uninstall()
 	default:
-		err = install(strings.Contains(arg, "resume"))
+		err = install()
 	}
 	if err != nil {
 		fmt.Printf("\n%v\n", err)
@@ -105,7 +104,7 @@ func wslOut(args ...string) (string, error) {
 }
 
 func powershell(script string, envs ...string) error {
-	c := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
+	c := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
 	c.Env = append(os.Environ(), envs...)
 	out, err := c.CombinedOutput()
 	if err != nil {
@@ -116,13 +115,10 @@ func powershell(script string, envs ...string) error {
 
 func build() uint32 { return windows.RtlGetVersion().BuildNumber }
 
-func install(resume bool) error {
+func install() error {
 	b := build()
 	if b < 19041 {
 		return errors.New("BenchBox needs Windows 10 version 2004 or newer, or Windows 11. Run Windows Update, then try again.")
-	}
-	if resume {
-		exec.Command("schtasks.exe", "/Delete", "/TN", "BenchBox setup", "/F").Run()
 	}
 	mirrored := b >= 22621 // Windows 11 22H2 and newer can share the PC's network address with Linux
 	if !mirrored {
@@ -147,16 +143,10 @@ func install(resume bool) error {
 		if err := wsl("--install", "--no-distribution"); err != nil {
 			return errors.New("Windows couldn't turn on WSL. Check that the PC is online, then run setup again.")
 		}
-		{ // the Windows parts of WSL only work after a restart
-			exec.Command("schtasks.exe", "/Create", "/TN", "BenchBox setup", "/TR", `"`+setupExe+`" /resume`,
-				"/SC", "ONLOGON", "/RL", "HIGHEST", "/IT", "/F").Run()
-			fmt.Println("\nWindows needs to restart to finish turning on WSL.")
-			fmt.Println("Setup opens again by itself after you sign back in.")
-			if yes("Restart now?", true) {
-				exec.Command("shutdown.exe", "/r", "/t", "5", "/c", "Restarting to finish BenchBox setup").Run()
-			}
-			return nil
-		}
+		// the Windows parts of WSL only work after a restart
+		fmt.Println("\nWindows needs to restart to finish turning on WSL.")
+		fmt.Println("Restart your PC, then open BenchBoxSetup again. It carries on from here.")
+		return nil
 	}
 	fmt.Println("Updating WSL to the newest version.")
 	if err := wsl("--update"); err != nil {
@@ -426,7 +416,6 @@ func uninstall() error {
 	os.Remove(filepath.Join(startup, "BenchBox.lnk"))
 	os.Remove(filepath.Join(desktop, "BenchBox.lnk"))
 	powershell(`Get-NetFirewallHyperVRule -Name 'BenchBox-*' -ErrorAction SilentlyContinue | Remove-NetFirewallHyperVRule`)
-	exec.Command("schtasks.exe", "/Delete", "/TN", "BenchBox setup", "/F").Run()
 	if k, err := registry.OpenKey(registry.CURRENT_USER, uninstallKey, registry.READ); err == nil {
 		set, _, _ := k.GetStringValue("BenchBoxSetNetworking")
 		before, _, _ := k.GetStringValue("BenchBoxNetworkingBefore")
@@ -444,10 +433,10 @@ func uninstall() error {
 	os.Remove(filepath.Join(root, "benchbox.ico"))
 	os.Remove(linuxDir) // only if it's empty
 	self, _ := os.Executable()
-	if strings.EqualFold(filepath.Dir(self), root) { // a program can't delete itself while running, so this waits a moment
-		c := exec.Command("cmd.exe", "/c", "ping -n 4 127.0.0.1 >nul & del \""+self+"\"")
-		c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-		c.Start()
+	if strings.EqualFold(filepath.Dir(self), root) { // a running program can't delete itself, so Windows removes it at the next restart
+		if p, err := windows.UTF16PtrFromString(self); err == nil {
+			windows.MoveFileEx(p, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
+		}
 	}
 	fmt.Println("\nBenchBox is removed.")
 	fmt.Printf("Anything you keep in %s, like your media and the settings copy, is still there.\n", root)

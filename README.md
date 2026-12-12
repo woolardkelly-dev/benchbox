@@ -60,7 +60,7 @@ Left for you: indexers in Prowlarr, your Usenet server in SABnzbd, and first-tim
 
 `BenchBoxSetup.exe` (built from `windows/`) installs BenchBox on Windows 10 2004 or newer, and Windows 11.
 
-- Turns on WSL if needed (one restart; setup reopens itself after sign-in), then updates it.
+- Turns on WSL if needed (one restart; then run setup again and it carries on), then updates it.
 - Makes its own Ubuntu 24.04 named `BenchBox` in `C:\BenchBox\Linux`, separate from any other Linux or Docker Desktop.
 - Inside it: a user with uid 1000, systemd on, and Windows drives mounted with metadata and owned by uid 1000, so the apps can write to a media folder like `D:\Media`.
 - Windows 11: turns on mirrored networking in `%UserProfile%\.wslconfig` (other settings kept) and adds Hyper-V firewall rules for BenchBox's ports only, so phones and TVs reach it at the PC's address. Windows 10 works on the PC itself and through Tailscale.
