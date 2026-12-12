@@ -106,6 +106,10 @@ It asks you to type yes, then removes every BenchBox app and image. It asks whet
 
 Everything lives in /opt/benchbox. Settings are in `.env`. Your own changes go in `compose.override.yml`, which survives upgrades.
 
+## License
+
+BenchBox is free and open source under the [MIT License](LICENSE). The apps it installs keep their own licenses.
+
 ## Releasing a new version
 
 1. Raise the number in `app/VERSION`, so installed copies show that a new BenchBox is out.
