@@ -12,14 +12,14 @@ const (
 	Dashboard = "http://localhost:8888"              // the dashboard, from this PC
 	Site      = "https://kellysworkbench.com/benchbox"
 	Home      = "https://kellysworkbench.com"
-	Version   = "1.1.0"
+	Version   = "1.2.0"
 )
 
 // WSL's own id for its Linux, used by the Hyper-V firewall rules.
 const WSLCreatorID = "{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}"
 
 // Ports other devices in the house open. Pi-hole also answers DNS on 53.
-var TCPPorts = []int{8888, 8096, 8989, 7878, 8686, 9696, 6767, 5055, 8080, 8085, 2283, 8443, 8053, 53}
+var TCPPorts = []int{8888, 8096, 8989, 7878, 8686, 9696, 6767, 5055, 8080, 8085, 2283, 8443, 8053, 53, 7982, 11011, 13378, 8090, 8123, 3001}
 var UDPPorts = []int{53}
 
 var keyRe = regexp.MustCompile(`^\s*([A-Za-z0-9_.]+)\s*=\s*(.*?)\s*$`)

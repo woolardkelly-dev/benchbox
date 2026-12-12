@@ -15,7 +15,7 @@ Seven new apps you can add. Each is a setup question, and each can be turned on 
 Also new: `benchbox keys` shows the keys for Sonarr, Radarr, Lidarr and Prowlarr, and the dashboard has a box for each new app.
 
 Update with `benchbox upgrade`. Already installed? Turn on the new apps with, for example, `benchbox enable unpackerr`.
-On Windows, the new apps open on the PC itself and through Tailscale. Opening them from other devices in the house comes with the next Windows setup.
+On Windows, download BenchBoxSetup.exe again and run it. It keeps your settings and opens the new apps to phones, TVs and other devices in the house (Windows 11).
 
 ## 1.1.1 (2026-12-12)
 

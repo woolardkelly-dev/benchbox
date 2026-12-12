@@ -1,6 +1,9 @@
 package shared
 
 import (
+	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -53,5 +56,23 @@ func TestDistros(t *testing.T) {
 	}
 	if !strings.Contains(LinuxSetup, "systemd=true") {
 		t.Error("setup script lost systemd")
+	}
+}
+
+// Every app page BenchBox lists must be open to other devices. Byparr only talks to Prowlarr, so it stays closed.
+func TestPortsMatchApps(t *testing.T) {
+	b, err := os.ReadFile("../../app/benchbox.py")
+	if err != nil {
+		t.Skip("app/benchbox.py not found")
+	}
+	open := map[int]bool{}
+	for _, p := range TCPPorts {
+		open[p] = true
+	}
+	for _, m := range regexp.MustCompile(`'([a-z-]+)': (\d+)`).FindAllStringSubmatch(regexp.MustCompile(`(?s)PORTS = \{.*?\}`).FindString(string(b)), -1) {
+		n, _ := strconv.Atoi(m[2])
+		if m[1] != "byparr" && !open[n] {
+			t.Errorf("%s's port %d is missing from TCPPorts", m[1], n)
+		}
 	}
 }
