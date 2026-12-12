@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BenchBox</title>
+<meta name="theme-color" content="#08090c">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#07080b;--ink:#eef2f8;--dim:#98a3b5;--faint:#5d6879;--line:#1c2430;--blue:#4cc9ff;--ok:#3ddc84;--warn:#ffb547;--bad:#ff5d5d;--trace:#5ff0c8;--mono:"Share Tech Mono",ui-monospace,monospace;--head:"Inter Tight",Inter,sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;min-height:100%}
+body{color:var(--ink);font:17px/1.45 Inter,system-ui,sans-serif;overflow-x:clip;
+  background:radial-gradient(1200px 600px at 70% -10%,#12324a55,transparent 70%),radial-gradient(900px 500px at -10% 110%,#0f2a2a44,transparent 70%),var(--bg);background-attachment:fixed}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;background-image:radial-gradient(#ffffff0d 1px,transparent 1.2px);background-size:22px 22px;mask-image:linear-gradient(#000,transparent 80%)}
+a{color:inherit;text-decoration:none}
+.shell{position:relative;max-width:1180px;margin:0 auto;padding:max(18px,env(safe-area-inset-top)) max(4vw,16px) 28px}
+
+/* top bar */
+.bar{display:flex;align-items:center;gap:14px}
+.mark{width:40px;height:40px;flex:none;border-radius:11px;background:#0d1117;border:1px solid #23344a;display:grid;place-items:center;box-shadow:0 0 18px #4cc9ff22}
+.mark svg{width:26px;height:26px;filter:drop-shadow(0 0 5px #4cc9ffaa)}
+.name{font:700 20px var(--head);letter-spacing:-.01em}
+.name small{display:block;font:500 13px Inter,sans-serif;color:var(--faint);letter-spacing:0}
+.chips{margin-left:auto;display:flex;gap:8px;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 14px;border-radius:99px;background:#0e131acc;border:1px solid var(--line);font-weight:600;font-size:15px;white-space:nowrap;backdrop-filter:blur(8px)}
+.chip i{width:9px;height:9px;border-radius:50%;background:currentColor;box-shadow:0 0 10px currentColor}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.find{width:40px;padding:0;justify-content:center;cursor:pointer;color:var(--dim)}
+.find:focus-visible,.find:hover{border-color:var(--blue);color:var(--ink);outline:none}
+
+/* greeting */
+.hello{margin:34px 0 8px}
+.hello h1{font:700 clamp(30px,5vw,44px)/1.05 var(--head);letter-spacing:-.02em;margin:0}
+.hello p{margin:10px 0 0;color:var(--dim);font-size:18px;max-width:62ch}
+.hello p b{color:var(--ink);font-weight:600}
+.searchrow{display:none;margin-top:16px}
+.searchrow.open{display:block}
+.searchrow input{width:100%;max-width:460px;height:48px;border-radius:12px;border:1px solid var(--blue);background:#0b1016;color:var(--ink);font:17px Inter,sans-serif;padding:0 16px;outline:none;box-shadow:0 0 0 4px #4cc9ff1a}
+
+/* app status boxes */
+.launch{margin-top:30px;display:grid;gap:26px}
+.group h2,.sec{font:600 14px Inter,sans-serif;color:var(--faint);margin:0 0 12px;display:flex;align-items:center;gap:10px}
+.group h2::after,.sec::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--line),transparent)}
+.group h2 em{order:2;font:13px var(--mono);font-style:normal;color:var(--ok)}
+.group h2 em.bad{color:var(--bad)}
+.boxes{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.box{position:relative;display:flex;flex-direction:column;gap:6px;padding:15px 16px 13px 20px;border-radius:14px;overflow:hidden;
+  background:linear-gradient(180deg,#10151d,#0b0f15);border:1px solid var(--line);box-shadow:inset 0 1px 0 #ffffff0a;transition:border-color .2s,transform .2s}
+.box::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--ok);box-shadow:0 0 12px var(--ok)}
+.box:hover,.box:focus-visible{border-color:#2c3a4d;transform:translateY(-2px);outline:none}
+.box:focus-visible{box-shadow:0 0 0 3px var(--blue)}
+.box .top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.box b{font:600 18px var(--head);letter-spacing:-.01em}
+.state{display:inline-flex;align-items:center;gap:7px;font:14px var(--mono);letter-spacing:.04em;color:var(--ok);white-space:nowrap}
+.state i{width:9px;height:9px;border-radius:50%;background:currentColor;box-shadow:0 0 9px currentColor;animation:pulse 2.4s ease-in-out infinite}
+.upd{display:flex;gap:14px;align-items:flex-start;margin-top:14px;padding:14px 16px;border-radius:14px;border:1px solid #2a4a7a;
+  background:linear-gradient(90deg,rgba(47,140,255,.16),rgba(47,140,255,.04));font-size:16px;line-height:1.45}
+.upd[hidden]{display:none}
+.upd .ic{flex:none;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:rgba(47,140,255,.2);color:var(--blue);font-weight:700}
+.upd b{display:block;font-size:17px}
+.upd code{font:15px var(--mono);background:rgba(0,0,0,.35);border:1px solid #2a3a52;border-radius:6px;padding:1px 7px}
+.box .about{color:var(--dim);font-size:15px;line-height:1.3}
+.box .meta{display:flex;justify-content:space-between;color:var(--faint);font:14px var(--mono);margin-top:2px}
+.box .meta span:last-child{color:var(--blue)}
+.box.fixed:hover{transform:none;border-color:var(--line)}
+.box.fixed .meta span:last-child{color:var(--faint)}
+.box.down{border-color:#4a1f24;background:linear-gradient(180deg,#1a1013,#0f0a0c)}
+.box.down::before{background:var(--bad);box-shadow:0 0 12px var(--bad)}
+.box.down .state{color:var(--bad)}
+.box.down .state i{animation:none}
+.box .stats{display:flex;gap:16px;margin:4px 0 2px;flex-wrap:wrap}
+.box .stats span{display:flex;flex-direction:column;font-size:13px;color:var(--faint);line-height:1.2}
+.box .stats b{font:20px var(--mono);color:var(--ink);letter-spacing:0}
+.box .stats .hi b{color:var(--warn)}.box .stats .alarm b{color:var(--bad)}
+.box.off{opacity:.55;border-style:dashed;background:transparent}
+.box.off::before{background:#2a3442;box-shadow:none}
+.box.off .state{color:var(--faint)}.box.off .state i{animation:none;box-shadow:none}
+.box.off .meta span:last-child{color:var(--faint)}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:99px;font:13px var(--mono);letter-spacing:.05em;border:1px solid currentColor;margin-left:8px;vertical-align:1px}
+.pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 6px currentColor}
+dd .sub{display:block;font:13px Inter,sans-serif;color:var(--faint);margin-top:2px}
+/* coming up */
+.cal{margin-top:34px}
+.days{display:grid;gap:8px}
+.ep{display:grid;grid-template-columns:62px 1fr auto;gap:14px;align-items:center;padding:12px 14px;border-radius:14px;background:linear-gradient(180deg,#10151d,#0b0f15);border:1px solid var(--line)}
+.ep .d{text-align:center;border-radius:10px;background:#0a0e13;border:1px solid #1a2230;padding:6px 0;font:13px var(--mono);color:var(--faint);line-height:1.1}
+.ep .d b{display:block;font:22px var(--mono);color:var(--blue)}
+.ep strong{display:block;font:600 17px var(--head)}
+.ep span{color:var(--dim);font-size:15px}
+.ep em{font:13px var(--mono);font-style:normal;color:var(--faint);letter-spacing:.04em;text-align:right}
+.ep em.have{color:var(--ok)}
+@keyframes pulse{50%{opacity:.35}}
+.empty{color:var(--dim);margin:0}
+
+/* instrument panel */
+.panel{margin-top:22px;border-radius:22px;padding:6px;background:linear-gradient(180deg,#1a212c,#0c1016);box-shadow:inset 0 1px 0 #ffffff14,0 30px 60px -30px #000,0 0 0 1px #000}
+.face{position:relative;border-radius:17px;background:linear-gradient(180deg,#0e131a,#0a0d12);display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr))}
+.face::before,.face::after{content:"";position:absolute;top:10px;width:7px;height:7px;border-radius:50%;background:#2a3442;box-shadow:inset 0 1px 1px #000,0 1px 0 #ffffff12}
+.face::before{left:10px}.face::after{right:10px}
+.mod{padding:20px 22px 22px;border-bottom:1px solid #151b24;border-right:1px solid #151b24}
+.mod h3{margin:0 0 4px;font:600 15px Inter,sans-serif;color:var(--dim);display:flex;justify-content:space-between;align-items:center}
+.lamp{font:13px var(--mono);letter-spacing:.06em;display:inline-flex;gap:6px;align-items:center}
+.lamp::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor}
+.dials{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center;margin-top:8px}
+.dial svg{width:100%;max-width:124px;display:block;margin:0 auto}
+.dial .trk{stroke:#18202b}.dial .arc{stroke:var(--blue);filter:drop-shadow(0 0 5px #4cc9ffaa)}
+.dial.hot .arc{stroke:var(--warn);filter:drop-shadow(0 0 5px #ffb547aa)}
+.dial .tick{stroke:#2b3646}
+.dial text{fill:var(--ink);font:23px var(--mono)}
+.dial b{display:block;font:600 15px Inter,sans-serif;margin-top:-6px}
+.dial small{display:block;color:var(--faint);font:13px var(--mono)}
+.scope{margin-top:10px;border-radius:12px;background:radial-gradient(ellipse at center,#0d2226,#050a0c);box-shadow:inset 0 0 0 1px #17353a,inset 0 0 30px #00000099;padding:10px 12px 8px}
+.scope svg{display:block;width:100%;height:110px}
+.scope .grid{stroke:#123030;stroke-width:1}
+.scope .trace{fill:none;stroke:var(--trace);stroke-width:2.2;filter:drop-shadow(0 0 4px var(--trace))}
+.scope small{display:flex;justify-content:space-between;color:#4f8f86;font:13px var(--mono);margin-top:4px}
+.shield{display:flex;gap:14px;align-items:center;margin:16px 0}
+.shield .s{width:56px;height:56px;flex:none;border-radius:16px;display:grid;place-items:center;background:radial-gradient(circle,#3ddc8422,transparent 70%);border:1px solid #3ddc8455}
+.shield.off .s{background:radial-gradient(circle,#ff5d5d22,transparent 70%);border-color:#ff5d5d55}
+.shield strong{display:block;font:600 20px var(--head)}
+.shield span{color:var(--dim);font-size:15px}
+dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:9px 14px;font-size:15px}
+dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
+.rate{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;padding:14px 0;border-bottom:1px dashed #1c2430}
+.rate:last-child{border-bottom:0}
+.rate strong{display:block;font-weight:600}
+.rate span{color:var(--faint);font-size:14px}
+.rate .num{font:30px/1 var(--mono);color:var(--blue);text-shadow:0 0 12px #4cc9ff66;text-align:right;white-space:nowrap}
+.rate .num small{display:block;margin-top:6px;font-size:14px;color:var(--faint);text-shadow:none}
+
+/* recently added */
+.shelf{margin-top:34px}
+.posters{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(132px,160px);gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px;scrollbar-width:thin}
+.poster{scroll-snap-align:start}
+.art{aspect-ratio:2/3;border-radius:14px;background:var(--g,#18202b) center/cover;display:flex;align-items:flex-end;padding:12px;font:600 16px/1.15 var(--head);text-shadow:0 1px 6px #000;box-shadow:0 14px 30px -14px #000,inset 0 0 0 1px #ffffff14;transition:transform .2s}
+.poster:hover .art{transform:translateY(-3px)}
+.poster p{margin:9px 2px 0;font-weight:600;font-size:15px;line-height:1.25}
+.poster span{margin:0 2px;color:var(--faint);font-size:14px}
+
+.foot{margin-top:18px;color:var(--faint);font-size:15px;text-align:center}
+.foot code{font:15px var(--mono);color:var(--dim);background:#121821;padding:2px 7px;border-radius:6px}
+.note{color:var(--faint);font-size:14px;margin:10px 0 0}
+
+/* built by */
+.maker{margin-top:38px;border-radius:20px;padding:22px 24px;display:flex;flex-wrap:wrap;gap:18px 24px;align-items:center;justify-content:space-between;
+  background:radial-gradient(600px 200px at 0% 0%,#4cc9ff14,transparent 70%),linear-gradient(180deg,#10151d,#0b0f15);border:1px solid var(--line)}
+.maker .who{display:flex;gap:14px;align-items:center}
+.maker small{display:block;font:13px var(--mono);letter-spacing:.12em;color:var(--faint)}
+.maker strong{display:block;font:700 22px var(--head);letter-spacing:-.01em}
+.maker .who span{color:var(--dim);font-size:15px}
+.maker .acts{display:flex;gap:10px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 20px;border-radius:12px;font:600 16px Inter,sans-serif;white-space:nowrap;transition:transform .2s,box-shadow .2s}
+.btn:hover,.btn:focus-visible{transform:translateY(-2px);outline:none}
+.btn.ghost{border:1px solid #2c3f57;color:#7cc4ff;background:#0b1016}
+.btn.donate{background:#2f8cff;color:#fff;box-shadow:0 0 22px #2f8cff66}
+.btn.donate:hover,.btn.donate:focus-visible{box-shadow:0 0 30px #2f8cffaa}
+@media(max-width:600px){
+  body{font-size:18px}
+  .name small{display:none}
+  .chip.vpn span{display:none}.chip.vpn{width:40px;padding:0;justify-content:center}
+  .hello{margin-top:26px}
+  .boxes{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .box{padding:13px 12px 11px 16px}
+  .box .top{flex-direction:column;align-items:flex-start;gap:4px}
+  .box .about{display:none}
+  .box .stats{gap:12px}.box .stats b{font-size:18px}
+  .ep{grid-template-columns:54px 1fr;}.ep em{grid-column:2;text-align:left}
+  .mod{padding:18px 16px}
+  .maker .acts,.maker .btn{width:100%;justify-content:center}
+}
+@media(prefers-reduced-motion:reduce){.box,.art{transition:none}.box:hover,.poster:hover .art{transform:none}.state i{animation:none}}
+</style>
+</head>
+<body data-app="">
+<div class="shell">
+  <div class="bar">
+    <span class="mark"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="3" y="7" width="26" height="18" rx="4" stroke="#4cc9ff" stroke-width="2.4"/><path d="M7.5 19l4-6 3 4 3-7 3 9 2-3h2.5" stroke="#4cc9ff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    <span class="name">BenchBox<small>Kelly's Workbench</small></span>
+    <span class="chips">
+      <button class="chip find" id="findbtn" aria-label="Search apps"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></button>
+      <span class="chip vpn" id="vpnchip"><i></i><span>Checking VPN</span></span>
+    </span>
+  </div>
+
+  <section class="hello">
+    <h1 id="greet">Hello</h1>
+    <p id="summary">Checking your server…</p>
+    <div id="upd" class="upd" hidden></div>
+    <div class="searchrow" id="searchrow"><input id="q" type="search" placeholder="Search your apps" aria-label="Search your apps"></div>
+    <p class="note" id="sample" hidden>Sample preview: the numbers, titles and lights here are made up.</p>
+  </section>
+
+  <section class="panel" aria-label="Server, VPN and downloads"><div class="face">
+    <div class="mod">
+      <h3>Server <span class="lamp" style="color:var(--blue)">LIVE</span></h3>
+      <div class="dials" id="dials"></div>
+      <div class="scope"><svg id="scope" viewBox="0 0 300 100" preserveAspectRatio="none" aria-label="CPU use over the last few minutes"></svg><small><span>CPU · last 6 min</span><span id="scopenow"></span></small></div>
+    </div>
+    <div class="mod">
+      <h3>VPN <span class="lamp" id="vpnlamp">…</span></h3>
+      <div class="shield" id="shield"></div>
+      <dl id="vpninfo"></dl>
+    </div>
+    <div class="mod">
+      <h3>Downloads</h3>
+      <div id="downloads"></div>
+    </div>
+  </div></section>
+
+  <section class="launch" id="apps" aria-label="Your apps"></section>
+
+  <section class="cal" id="cal">
+    <h2 class="sec">Coming up this week</h2>
+    <div class="days" id="coming"></div>
+  </section>
+
+  <section class="shelf" id="shelf">
+    <h2 class="sec">Recently added</h2>
+    <div class="posters" id="posters"></div>
+  </section>
+
+  <footer class="maker">
+    <div class="who">
+      <span class="mark"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="3" y="7" width="26" height="18" rx="4" stroke="#4cc9ff" stroke-width="2.4"/><path d="M7.5 19l4-6 3 4 3-7 3 9 2-3h2.5" stroke="#4cc9ff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <div><small>BUILT BY</small><strong>Kelly's Workbench</strong><span>Take things apart. Learn how they work.</span></div>
+    </div>
+    <div class="acts">
+      <a class="btn ghost" href="https://kellysworkbench.com/" target="_blank" rel="noopener">Visit kellysworkbench.com</a>
+      <a class="btn donate" href="https://kellysworkbench.com/#donate" target="_blank" rel="noopener"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.3 3 4.5 6.7 4.5c2.1 0 3.6 1.2 5.3 3.1 1.7-1.9 3.2-3.1 5.3-3.1 3.7 0 5.8 3.8 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg>Donate</a>
+    </div>
+  </footer>
+
+  <p class="foot">Sign in to every app as <b id="user">admin</b> · password: <code>benchbox logins</code></p>
+</div>
+
+<script>
+{
+  const host = location.hostname || 'localhost';
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const size = b => { const u = ['B','KB','MB','GB','TB']; let i = 0; b = +b || 0; while (b >= 1000 && i < 4) { b /= 1000; i++; } return (b < 10 && i ? b.toFixed(1) : Math.round(b)) + ' ' + u[i]; };
+  const speed = b => size(b) + '/s';
+  const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+  const group = id => ['jellyfin', 'seerr'].includes(id) ? 'Watch' : ['gluetun', 'qbittorrent', 'sabnzbd', 'byparr'].includes(id) ? 'Download'
+    : ['immich', 'vaultwarden', 'pihole', 'tailscale'].includes(id) ? 'Home' : 'Find';
+
+  const pt = (a, r) => [60 + r * Math.cos(a), 60 + r * Math.sin(a)].map(n => n.toFixed(1)).join(' ');
+  const arc = (from, to, r) => `M${pt(from, r)} A${r} ${r} 0 ${to - from > Math.PI ? 1 : 0} 1 ${pt(to, r)}`;
+  const A0 = Math.PI * 0.75, SPAN = Math.PI * 1.5;
+  const dial = (name, p, note) => {
+    const ticks = Array.from({length: 11}, (_, i) => { const a = A0 + SPAN * i / 10; return `<path class="tick" d="M${pt(a, 53)} L${pt(a, i % 5 ? 48 : 45)}" stroke-width="2"/>`; }).join('');
+    const fill = p > 0 ? `<path class="arc" d="${arc(A0, A0 + SPAN * Math.min(p, 100) / 100, 38)}" fill="none" stroke-width="9" stroke-linecap="round"/>` : '';
+    return `<div class="dial${p >= 85 ? ' hot' : ''}"><svg viewBox="0 0 120 104" role="img" aria-label="${name} ${p}%">${ticks}<path class="trk" d="${arc(A0, A0 + SPAN, 38)}" fill="none" stroke-width="9" stroke-linecap="round"/>${fill}<text x="60" y="68" text-anchor="middle">${p}%</text></svg><b>${name}</b><small>${esc(note)}</small></div>`;
+  };
+  const scope = hist => {
+    const grid = [...Array.from({length: 9}, (_, i) => `<path class="grid" d="M${(i + 1) * 30} 0V100" vector-effect="non-scaling-stroke"/>`), ...Array.from({length: 3}, (_, i) => `<path class="grid" d="M0 ${(i + 1) * 25}H300" vector-effect="non-scaling-stroke"/>`)].join('');
+    const h = hist.length > 1 ? hist : [0, 0], step = 300 / 71, off = 300 - (h.length - 1) * step;
+    const line = h.map((v, i) => `${(off + i * step).toFixed(1)},${(96 - v * 0.92).toFixed(1)}`).join(' ');
+    return `${grid}<polyline class="trace" points="${line}" vector-effect="non-scaling-stroke"/>`;
+  };
+
+  let data = null, query = '';
+  const D = n => new Date(Date.now() + n * 864e5).toISOString();
+  const SAMPLE = {
+    user: 'admin',
+    system: {cpu: 18, cpu_hist: Array.from({length: 72}, (_, i) => Math.round(16 + 9 * Math.sin(i / 5) + 6 * Math.sin(i / 1.7) + (i > 50 && i < 56 ? 28 : 0))), cores: 4, mem_used: 6.1e9, mem_total: 16e9, disk_free: 1.4e12, disk_total: 3.6e12},
+    vpn: {on: true, provider: 'protonvpn', type: 'wireguard', want: 'Canada', place: 'Toronto, Ontario, Canada', host: 'Datacamp Limited', ip: '203.0.113.47', port: 51413, listen: 51413, reach: 'connected'},
+    torrents: {down: 4.2e6, up: 3.1e5, active: 2},
+    usenet: {down: 21.5e6, active: 1},
+    latest: [['The Night Bench', 2024, '#3a2a7a,#0b1430'], ['Copper Lines', 2023, '#8a3b12,#2a1206'], ['Signal and Noise', 2025, '#0d5c6b,#04171d'], ['Low Tide Radio', 2022, '#5a6b1a,#161d06'], ['Solder Season', 2024, '#7a1f3d,#1d0610'], ['Grid North', 2021, '#1f4f8a,#06121f'], ['The Long Scope', 2025, '#6b4a0d,#1d1404']].map(([name, year, g]) => ({name, year, kind: 'Movie', g})),
+    coming: [['Show', 0, 'Signal and Noise', 'S02E05 · The Quiet Band', true], ['Show', 1, 'Grid North', 'S01E08 · Cold Start', false], ['Movie', 2, 'Solder Season', 'Digital release', false], ['Album', 3, 'Low Tide Radio', 'The Harbour Sessions', false], ['Show', 5, 'Copper Lines', 'S03E01 · Fresh Spool', false]].map(([kind, n, title, sub, have]) => ({kind, when: D(n), title, sub, have})),
+    apps: [
+      ['gluetun', 'Gluetun', null, 'The VPN your downloads go through', [['Server', 'Toronto', 'text'], ['Port', 51413, 'text']], 'Connected'],
+      ['jellyfin', 'Jellyfin', 8096, 'Watch movies, shows and music', [['Movies', 312, 'num'], ['Shows', 48, 'num'], ['Albums', 96, 'num']]],
+      ['seerr', 'Seerr', 5055, 'Request movies and shows', [['Pending', 2, 'warn'], ['Requests', 57, 'num']]],
+      ['sonarr', 'Sonarr', 8989, 'TV shows', [['Shows', 48, 'num'], ['Missing', 3, 'warn'], ['Queued', 1, 'num']]],
+      ['radarr', 'Radarr', 7878, 'Movies', [['Movies', 312, 'num'], ['Missing', 0, 'warn'], ['Queued', 1, 'num']]],
+      ['lidarr', 'Lidarr', 8686, 'Music', [['Artists', 41, 'num'], ['Missing', 5, 'warn'], ['Queued', 0, 'num']]],
+      ['bazarr', 'Bazarr', 6767, 'Subtitles', [['Episode subs', 4, 'warn'], ['Movie subs', 0, 'warn']]],
+      ['prowlarr', 'Prowlarr', 9696, 'Search sources', [['Indexers', 6, 'num'], ['Failing', 0, 'bad']]],
+      ['qbittorrent', 'qBittorrent', 8080, 'Torrents, through the VPN', [['Down', 4.2e6, 'speed'], ['Active', 2, 'num']]],
+      ['sabnzbd', 'SABnzbd', 8085, 'Usenet downloads', [['Down', 21.5e6, 'speed'], ['Queue', 1, 'num']]],
+      ['byparr', 'Byparr', 8191, 'Gets past Cloudflare checks', []],
+      ['immich', 'Immich', 2283, 'Photo backup from your phones', []],
+      ['vaultwarden', 'Vaultwarden', 8443, 'Your password manager', []],
+      ['pihole', 'Pi-hole', 8053, 'Blocks ads on your network', [['Blocked today', 4182, 'num'], ['Of all', '23%', 'text']]],
+      ['tailscale', 'Tailscale', null, 'Opens your apps away from home', [['From', 'Anywhere', 'text']], 'Connected']
+    ].map(([id, name, port, about, stats, state]) => ({id, name, port, about, stats, state, on: true, up: true, group: group(id)})),
+    updates: {apps: ['sonarr', 'radarr'], benchbox: ''}
+  };
+
+  const statVal = ([, x, kind]) => kind === 'speed' ? speed(x) : String(x);
+  const tile = a => {
+    const off = a.on === false;
+    const tag = a.port && !off ? 'a' : 'div', state = off ? 'Off' : a.state || (a.up ? 'Healthy' : 'Down');
+    const link = tag === 'a' ? ` href="${a.id === 'vaultwarden' ? 'https' : 'http'}://${esc(host)}:${+a.port}" target="_blank" rel="noopener" title="Open ${esc(a.name)}"` : '';
+    const meta = off ? `<span>Not installed</span><span>benchbox enable ${esc(a.id)}</span>`
+      : a.port ? `<span>port ${+a.port}</span><span>Open ›</span>` : a.id === 'tailscale' ? `<span>Use the name benchbox</span><span>Away</span>`
+      : `<span>Downloads go through it</span><span>VPN</span>`;
+    const stats = !off && a.up && a.stats && a.stats.length ? `<span class="stats">${a.stats.map(st =>
+      `<span class="${st[2] === 'warn' && st[1] > 0 ? 'hi' : st[2] === 'bad' && st[1] > 0 ? 'alarm' : ''}"><b>${esc(statVal(st))}</b>${esc(st[0])}</span>`).join('')}</span>` : '';
+    return `<${tag} class="box${off ? ' off' : a.up ? '' : ' down'}${tag === 'a' ? '' : ' fixed'}"${link}>
+      <span class="top"><b>${esc(a.name)}</b><span class="state"><i></i>${esc(state.toUpperCase())}</span></span>
+      <span class="about">${esc(a.about)}</span>${stats}
+      <span class="meta">${meta}</span></${tag}>`;
+  };
+  const drawApps = () => {
+    const list = data.apps.filter(a => !query || (a.name + ' ' + a.about).toLowerCase().includes(query));
+    const groups = ['Watch', 'Find', 'Download', 'Home'].map(g => [g, list.filter(a => (a.group || group(a.id)) === g)]).filter(([, l]) => l.length);
+    $('apps').innerHTML = groups.map(([g, l]) => {
+      const on = l.filter(a => a.on !== false), ok = on.filter(a => a.up).length;
+      return `<div class="group"><h2>${g}<em class="${ok === on.length ? '' : 'bad'}">${ok} of ${on.length} healthy</em></h2><div class="boxes">${l.map(tile).join('')}</div></div>`;
+    }).join('') || '<p class="empty">No app matches that search.</p>';
+  };
+
+  const PORT = {connected: ['OPEN', 'ok', 'Peers can reach qBittorrent'], firewalled: ['CLOSED', 'warn', 'Peers can’t reach qBittorrent'], disconnected: ['DOWN', 'bad', 'qBittorrent has no connection']};
+  const portRow = v => {
+    if (!v.on) return '';
+    if (!v.port) return ['Forwarded port', '<span class="sub">None. Your provider or settings don’t forward a port.</span>'];
+    const [word, tone, note] = PORT[v.reach] || ['UNKNOWN', 'warn', 'qBittorrent isn’t answering'];
+    const mismatch = v.listen && v.listen !== v.port ? `<span class="sub warn">qBittorrent is listening on ${+v.listen}, not ${+v.port}</span>` : '';
+    return ['Forwarded port', `${+v.port}<span class="pill ${tone}">${word}</span><span class="sub">${note}</span>${mismatch}`];
+  };
+
+  const draw = d => {
+    data = d;
+    const s = d.system, v = d.vpn, real = d.apps.filter(a => a.id !== 'gluetun' && a.on !== false), up = real.filter(a => a.up).length, down = real.filter(a => !a.up);
+    const hr = new Date().getHours();
+    $('greet').textContent = `${hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'}, ${d.user}`;
+    $('user').textContent = d.user;
+    const problems = [...down.map(a => a.name), ...(v.on ? [] : ['the VPN']), ...(v.on && v.port && v.reach && v.reach !== 'connected' ? ['the forwarded port'] : [])];
+    const lead = problems.length ? `<b class="warn">${esc(problems.length === 1 ? problems[0][0].toUpperCase() + problems[0].slice(1) + ' needs' : problems.length + ' things need')} a look.</b>` : '<b>Everything is running smoothly.</b>';
+    const apps = down.length ? `${up} of ${real.length} apps are running` : `All ${real.length} apps are running`;
+    $('summary').innerHTML = `${lead} ${apps}, ${v.on ? 'the VPN is on' : 'downloads are paused until the VPN connects'}, and ${esc(size(s.disk_free))} of storage is free.`;
+
+    const u = d.updates || {}, names = (u.apps || []).map(id => (d.apps.find(a => a.id === id) || {name: id}).name);
+    const what = [...names, ...(u.benchbox ? [`BenchBox ${u.benchbox}`] : [])];
+    const list = what.length < 3 ? what.join(' and ') : what.slice(0, -1).join(', ') + ' and ' + what.at(-1);
+    $('upd').hidden = !what.length;
+    $('upd').innerHTML = what.length ? `<span class="ic">↑</span><span><b>Updates are ready for ${esc(list)}.</b>
+      On your server, type <code>benchbox update</code>${u.benchbox ? ' (and <code>benchbox upgrade</code> for BenchBox itself)' : ''}. Your settings are backed up first.</span>` : '';
+
+    const chip = $('vpnchip');
+    chip.className = 'chip vpn ' + (v.on ? 'ok' : 'bad');
+    chip.lastElementChild.textContent = v.on ? 'VPN on' : 'VPN off';
+    chip.title = v.on ? 'VPN protected' : 'VPN not connected';
+
+    $('dials').innerHTML = dial('CPU', s.cpu, `${s.cores} cores`) +
+      dial('Memory', pct(s.mem_used, s.mem_total), `${size(s.mem_used)} used`) +
+      dial('Storage', pct(s.disk_total - s.disk_free, s.disk_total), `${size(s.disk_free)} free`);
+    $('scope').innerHTML = scope(s.cpu_hist || []);
+    $('scopenow').textContent = `now ${s.cpu}%`;
+
+    $('vpnlamp').textContent = v.on ? 'PROTECTED' : 'OFF';
+    $('vpnlamp').className = 'lamp ' + (v.on ? 'ok' : 'bad');
+    $('shield').className = 'shield' + (v.on ? '' : ' off');
+    $('shield').innerHTML = `<span class="s ${v.on ? 'ok' : 'bad'}"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>${v.on ? '<path d="M8.5 12l2.5 2.5 4.5-5"/>' : '<path d="M9.5 9.5l5 5M14.5 9.5l-5 5"/>'}</svg></span>
+      <div><strong>${v.on ? 'Shield active' : 'Shield down'}</strong><span>${v.on ? 'Downloads only go out through the VPN.' : 'Downloads stay paused until it reconnects.'}</span></div>`;
+    const typ = {wireguard: 'WireGuard', openvpn: 'OpenVPN'}[v.type] || v.type;
+    $('vpninfo').innerHTML = [
+      ['Status', v.on ? '<span class="ok">CONNECTED</span>' : '<span class="bad">NOT CONNECTED</span>'],
+      ['Provider', esc(v.provider) + (typ ? `<span class="sub">${esc(typ)}</span>` : '')],
+      ['Server', v.place ? esc(v.place) + (v.host ? `<span class="sub">${esc(v.host)}</span>` : '') : v.want ? `<span class="sub">Asked for ${esc(v.want)}</span>` : ''],
+      ['Public IP', esc(v.ip)],
+      portRow(v)
+    ].filter(r => r && r[1]).map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join('');
+
+    const rows = [d.torrents ? ['qBittorrent', `${d.torrents.active} downloading`, speed(d.torrents.down), `up ${speed(d.torrents.up)}`] : ['qBittorrent', 'Not answering yet', '–', '']];
+    if (d.usenet) rows.push(['SABnzbd', `${d.usenet.active} in the queue`, speed(d.usenet.down), 'down']);
+    $('downloads').innerHTML = rows.map(([n, note, sp, sub]) => `<div class="rate"><div><strong>${n}</strong><span>${esc(note)}</span></div><div class="num">${esc(sp)}<small>${esc(sub)}</small></div></div>`).join('');
+
+    const cal = d.coming || [];
+    $('cal').hidden = !cal.length;
+    $('coming').innerHTML = cal.map(c => {
+      const t = new Date(c.when), today = new Date().toDateString() === t.toDateString();
+      const wd = today ? 'Today' : t.toLocaleDateString(undefined, {weekday: 'short'});
+      return `<div class="ep"><div class="d">${esc(wd)}<b>${t.getDate()}</b></div><div><strong>${esc(c.title)}</strong><span>${esc(c.sub)}</span></div><em class="${c.have ? 'have' : ''}">${c.have ? '✓ ' + 'GOT IT' : esc(c.kind.toUpperCase())}</em></div>`;
+    }).join('');
+
+    const jf = d.apps.find(a => a.id === 'jellyfin' && a.on !== false);
+    $('shelf').hidden = !jf || !d.latest.length;
+    if (jf) $('posters').innerHTML = d.latest.map(m => {
+      const img = m.id ? `http://${host}:${jf.port}/Items/${encodeURIComponent(m.id)}/Images/Primary?fillHeight=480&quality=85` : '';
+      const bg = m.g ? `--g:linear-gradient(160deg,${m.g})` : `background-image:linear-gradient(transparent 55%,#000c),url('${img}'),linear-gradient(160deg,#25324a,#0b1018)`;
+      return `<a class="poster" href="http://${esc(host)}:${jf.port}${m.id ? '/web/#/details?id=' + encodeURIComponent(m.id) : ''}" target="_blank" rel="noopener">
+        <div class="art" style="${esc(bg)}">${m.id ? '' : esc(m.name)}</div>
+        <p>${esc(m.name)}</p><span>${esc([m.year, m.kind === 'Series' ? 'Show' : m.kind === 'MusicAlbum' ? 'Album' : 'Movie'].filter(Boolean).join(' · '))}</span></a>`;
+    }).join('');
+    drawApps();
+  };
+
+  $('findbtn').addEventListener('click', () => { const r = $('searchrow'); r.classList.toggle('open'); if (r.classList.contains('open')) $('q').focus(); else { $('q').value = ''; query = ''; if (data) drawApps(); } });
+  $('q').addEventListener('input', e => { query = e.target.value.trim().toLowerCase(); if (data) drawApps(); });
+  const live = document.body.dataset.app === 'live';
+  const load = () => fetch('/api/status', {cache: 'no-store'}).then(r => r.ok ? r.json() : Promise.reject())
+    .then(draw).catch(() => {
+      if (!live) { $('sample').hidden = false; draw(SAMPLE); return; }
+      $('summary').innerHTML = "<b class=\"bad\">Can't reach BenchBox right now.</b> The page will try again in a few seconds.";
+    });
+  load();
+  setInterval(load, 10000);
+}
+</script>
+</body>
+</html>

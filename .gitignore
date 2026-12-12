@@ -1,0 +1,4 @@
+# Built files. They are published on kellysworkbench.com/benchbox/, not kept here.
+benchbox.tar.gz
+windows/BenchBoxSetup.exe
+windows/*.exe

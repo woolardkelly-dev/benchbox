@@ -1,0 +1,324 @@
+# Managed by benchbox and replaced on upgrade. Settings live in .env (benchbox install writes it).
+# Optional apps are compose profiles: benchbox enable|disable <app>.
+# Your own changes go in compose.override.yml beside this file; Docker Compose layers it on top.
+x-lsio: &lsio
+  restart: unless-stopped
+  environment:
+    PUID: ${PUID}
+    PGID: ${PGID}
+    TZ: ${TZ}
+
+services:
+  dashboard:
+    image: benchbox
+    pull_policy: never
+    container_name: benchbox
+    labels:
+      com.getarcaneapp.arcane.icon: https://kellysworkbench.com/benchbox/icon.png
+    entrypoint: ["python3", "/app/dashboard.py"]
+    restart: unless-stopped
+    volumes:
+      - .:/opt/benchbox:ro   # settings and app keys, read only
+      - ${DATA}:/data:ro     # to show free space
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8888/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    ports:
+      - 8888:8888
+
+  # Checks for app updates every 6 hours for the dashboard banner and phone notifications. It only reads; updates happen
+  # when you run "benchbox update", which backs up your settings first.
+  updates:
+    image: benchbox
+    pull_policy: never
+    container_name: benchbox-updates
+    command: ["watch"]
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/opt/benchbox
+
+  gluetun:
+    image: qmcgaw/gluetun:latest
+    container_name: gluetun
+    labels:
+      com.getarcaneapp.arcane.icon: gluetun
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun:/dev/net/tun]
+    environment:
+      TZ: ${TZ}
+      VPN_SERVICE_PROVIDER: ${VPN_PROVIDER}
+      VPN_TYPE: ${VPN_TYPE}
+      OPENVPN_USER: ${VPN_USER:-}
+      OPENVPN_PASSWORD: ${VPN_PASS:-}
+      WIREGUARD_PRIVATE_KEY: ${WG_KEY:-}
+      WIREGUARD_ADDRESSES: ${WG_ADDRESS:-}
+      # Only used with "custom": your own server, read from your WireGuard or OpenVPN file
+      WIREGUARD_PUBLIC_KEY: ${WG_PUBLIC_KEY:-}
+      WIREGUARD_PRESHARED_KEY: ${WG_PRESHARED_KEY:-}
+      WIREGUARD_ENDPOINT_IP: ${WG_ENDPOINT_IP:-}
+      WIREGUARD_ENDPOINT_PORT: ${WG_ENDPOINT_PORT:-}
+      OPENVPN_CUSTOM_CONFIG: ${OVPN_CONFIG:-}
+      FIREWALL_VPN_INPUT_PORTS: ${VPN_PORT:-}
+      SERVER_REGIONS: ${SERVER_REGIONS:-}
+      SERVER_COUNTRIES: ${SERVER_COUNTRIES:-}
+      VPN_PORT_FORWARDING: ${PORT_FORWARDING}
+      PORT_FORWARD_ONLY: ${PORT_FORWARDING}
+      # Lets the BenchBox dashboard read the VPN status, with a key only BenchBox knows
+      HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE: '{"auth":"apikey","apikey":"${GLUETUN_KEY}"}'
+      # Push the forwarded port into qBittorrent on every reconnect
+      VPN_PORT_FORWARDING_UP_COMMAND: /bin/sh -c 'wget -qO- --retry-connrefused --post-data "json={\"listen_port\":{{PORTS}}}" http://127.0.0.1:8080/api/v2/app/setPreferences'
+    volumes:
+      - ./config/gluetun:/gluetun
+    ports:
+      - 8080:8080   # qBittorrent web UI (runs inside gluetun's network)
+
+  qbittorrent:
+    <<: *lsio
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    labels:
+      com.getarcaneapp.arcane.icon: qbittorrent
+    network_mode: service:gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      TZ: ${TZ}
+      WEBUI_PORT: 8080
+    volumes:
+      - ./config/qbittorrent:/config
+      - ${DATA}:/data
+
+  sabnzbd:
+    <<: *lsio
+    profiles: [sabnzbd]
+    image: lscr.io/linuxserver/sabnzbd:latest
+    container_name: sabnzbd
+    labels:
+      com.getarcaneapp.arcane.icon: sabnzbd
+    hostname: sabnzbd
+    volumes:
+      - ./config/sabnzbd:/config
+      - ${DATA}:/data
+    ports:
+      - 8085:8080
+
+  prowlarr:
+    <<: *lsio
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    labels:
+      com.getarcaneapp.arcane.icon: prowlarr
+    volumes:
+      - ./config/prowlarr:/config
+    ports:
+      - 9696:9696
+
+  byparr:
+    image: ghcr.io/thephaseless/byparr:latest
+    container_name: byparr
+    labels:
+      com.getarcaneapp.arcane.icon: flaresolverr
+    restart: unless-stopped
+    ports:
+      - 8191:8191
+
+  sonarr:
+    <<: *lsio
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    labels:
+      com.getarcaneapp.arcane.icon: sonarr
+    volumes:
+      - ./config/sonarr:/config
+      - ${DATA}:/data
+    ports:
+      - 8989:8989
+
+  radarr:
+    <<: *lsio
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    labels:
+      com.getarcaneapp.arcane.icon: radarr
+    volumes:
+      - ./config/radarr:/config
+      - ${DATA}:/data
+    ports:
+      - 7878:7878
+
+  lidarr:
+    <<: *lsio
+    profiles: [lidarr]
+    image: lscr.io/linuxserver/lidarr:latest
+    container_name: lidarr
+    labels:
+      com.getarcaneapp.arcane.icon: lidarr
+    volumes:
+      - ./config/lidarr:/config
+      - ${DATA}:/data
+    ports:
+      - 8686:8686
+
+  bazarr:
+    <<: *lsio
+    profiles: [bazarr]
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    labels:
+      com.getarcaneapp.arcane.icon: bazarr
+    volumes:
+      - ./config/bazarr:/config
+      - ${DATA}:/data
+    ports:
+      - 6767:6767
+
+  seerr:
+    profiles: [seerr]
+    image: ghcr.io/seerr-team/seerr:latest
+    container_name: seerr
+    labels:
+      com.getarcaneapp.arcane.icon: jellyseerr
+    init: true
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ./config/seerr:/app/config
+    ports:
+      - 5055:5055
+
+  jellyfin:
+    <<: *lsio
+    profiles: [jellyfin]
+    image: lscr.io/linuxserver/jellyfin:latest
+    container_name: jellyfin
+    labels:
+      com.getarcaneapp.arcane.icon: jellyfin
+    volumes:
+      - ./config/jellyfin:/config
+      - ${DATA}:/data
+    ports:
+      - 8096:8096
+
+  # ----- Home apps -----
+  immich:
+    profiles: [immich]
+    image: ghcr.io/immich-app/immich-server:v3
+    container_name: immich
+    labels:
+      com.getarcaneapp.arcane.icon: immich
+    restart: unless-stopped
+    environment: &immich
+      TZ: ${TZ}
+      DB_HOSTNAME: immich-db
+      DB_USERNAME: postgres
+      DB_PASSWORD: ${IMMICH_DB_PASS:-}
+      DB_DATABASE_NAME: immich
+      REDIS_HOSTNAME: immich-redis
+      IMMICH_MACHINE_LEARNING_URL: http://immich-ml:3003
+    volumes:
+      - ${DATA}/Immich:/data   # Immich keeps its own folder, apart from your media
+    ports:
+      - 2283:2283
+    depends_on: [immich-db, immich-redis]
+
+  immich-ml:
+    profiles: [immich]
+    image: ghcr.io/immich-app/immich-machine-learning:v3
+    container_name: immich-ml
+    restart: unless-stopped
+    environment:
+      <<: *immich
+      MACHINE_LEARNING_MODEL_REVISION: v2
+    volumes:
+      - ./config/immich/model-cache:/cache
+
+  # These two are pinned to the exact versions Immich ships with, so updates don't change them.
+  immich-redis:
+    profiles: [immich]
+    image: docker.io/valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd
+    container_name: immich-redis
+    restart: unless-stopped
+    healthcheck:
+      test: redis-cli ping | grep -q PONG || exit 1
+
+  immich-db:
+    profiles: [immich]
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
+    container_name: immich-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${IMMICH_DB_PASS:-}
+      POSTGRES_USER: postgres
+      POSTGRES_DB: immich
+      POSTGRES_INITDB_ARGS: --data-checksums
+    volumes:
+      - ./config/immich/postgres:/var/lib/postgresql/data
+    shm_size: 128mb
+
+  vaultwarden:
+    profiles: [vaultwarden]
+    image: vaultwarden/server:latest
+    container_name: vaultwarden
+    labels:
+      com.getarcaneapp.arcane.icon: vaultwarden
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      # Password managers need https; benchbox makes a certificate for your server on install
+      ROCKET_TLS: '{certs="/data/cert.pem",key="/data/key.pem"}'
+    volumes:
+      - ./config/vaultwarden:/data
+    ports:
+      - 8443:80
+
+  pihole:
+    profiles: [pihole]
+    image: pihole/pihole:latest
+    container_name: pihole
+    labels:
+      com.getarcaneapp.arcane.icon: pi-hole
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      FTLCONF_webserver_api_password: ${ADMIN_PASS}
+      FTLCONF_dns_listeningMode: all
+    volumes:
+      - ./config/pihole:/etc/pihole
+    ports:
+      # Only on the server's network address, so it doesn't clash with Ubuntu's own DNS helper on 127.0.0.53
+      - ${LAN_IP:-0.0.0.0}:53:53/tcp
+      - ${LAN_IP:-0.0.0.0}:53:53/udp
+      - 8053:80
+
+  # Reach your apps away from home: any phone or computer signed in to your Tailscale opens them by the name benchbox.
+  # It shares the server's network so every app's port works over Tailscale, and it changes nothing else on the server.
+  tailscale:
+    profiles: [tailscale]
+    image: tailscale/tailscale:latest
+    container_name: tailscale
+    labels:
+      com.getarcaneapp.arcane.icon: tailscale
+    restart: unless-stopped
+    network_mode: host
+    cap_add: [NET_ADMIN, NET_RAW]
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_HOSTNAME: benchbox
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: 'false'
+      TS_ENABLE_HEALTH_CHECK: 'true'          # the dashboard asks it whether it's signed in
+      TS_LOCAL_ADDR_PORT: ${LAN_IP:-127.0.0.1}:9002
+    volumes:
+      - ./config/tailscale:/var/lib/tailscale

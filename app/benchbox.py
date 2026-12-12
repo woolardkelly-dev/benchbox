@@ -1,0 +1,692 @@
+#!/usr/bin/env python3
+"""BenchBox: installs and wires the arr stack, SparkBox-style.
+Runs inside the benchbox container and drives the host's Docker through its socket.
+The stack lives in /opt/benchbox: compose.yml (replaced on upgrade), .env, config/, compose.override.yml (yours)."""
+import base64, getpass, glob, hashlib, json, os, re, secrets, shlex, shutil, socket, subprocess, sys, tarfile, time
+import urllib.error, urllib.parse, urllib.request
+
+S = '/opt/benchbox'
+URL = os.environ.get('BENCHBOX_URL') or 'https://kellysworkbench.com/benchbox'
+VERSION = open('/app/VERSION').read().strip() if os.path.exists('/app/VERSION') else '0'
+# optional app: what the setup question says about it, and its default answer
+OPTIONAL = {'jellyfin': ('plays your movies and shows on TV and phone', 'y'),
+            'sabnzbd': ('Usenet downloads, only if you pay for Usenet', 'y'),
+            'lidarr': ('finds music', 'y'),
+            'bazarr': ('finds subtitles', 'y'),
+            'seerr': ('lets family request movies and shows', 'y'),
+            'immich': ('backs up phone photos, like Google Photos; needs 4 GB of memory', 'n'),
+            'vaultwarden': ('your own password manager, works with the Bitwarden apps', 'n'),
+            'pihole': ('blocks ads for every device in your house', 'n'),
+            'tailscale': ('opens your apps from anywhere, like on your phone away from home; free account', 'n')}
+PORTS = {'dashboard': 8888, 'prowlarr': 9696, 'sonarr': 8989, 'radarr': 7878, 'qbittorrent': 8080, 'byparr': 8191,
+         'jellyfin': 8096, 'sabnzbd': 8085, 'lidarr': 8686, 'bazarr': 6767, 'seerr': 5055,
+         'immich': 2283, 'vaultwarden': 8443, 'pihole': 8053, 'tailscale': None}
+KEEP = 5  # backups kept in /opt/benchbox/backups
+SKIP = {'cache', 'logs', 'Logs', 'MediaCover', 'model-cache', 'transcodes'}  # rebuilt by the apps, left out of backups
+PF = {'private internet access', 'protonvpn'}  # Gluetun can forward a port with these
+# app: (api version, media folder, SABnzbd category field, SABnzbd category)
+ARRS = {'sonarr': ('v3', 'TV_DIR', 'tvCategory', 'tv'),
+        'radarr': ('v3', 'MOVIES_DIR', 'movieCategory', 'movies'),
+        'lidarr': ('v1', 'MUSIC_DIR', 'musicCategory', 'music')}
+JF_LIBS = {'Movies': ('movies', 'MOVIES_DIR'), 'Shows': ('tvshows', 'TV_DIR'), 'Music': ('music', 'MUSIC_DIR')}
+# Media folders inside the media folder: BenchBox's own names, or the ones you already use
+FOLDERS = {'MOVIES_DIR': ('Movies', 'Movies folder', ('movies', 'films', 'movie', 'film')),
+           'TV_DIR': ('TV', 'TV shows folder', ('tv', 'tv shows', 'tvshows', 'tv-shows', 'shows', 'series', 'television')),
+           'MUSIC_DIR': ('Music', 'Music folder', ('music', 'audio'))}
+
+
+def folder(e, key):  # where the apps see one of your media folders
+    return '/data/' + e.get(key, FOLDERS[key][0])
+
+
+# ---------- settings ----------
+def load():
+    with open(f'{S}/.env') as f:
+        return {k: v.strip().strip("'") for k, v in (l.rstrip('\n').split('=', 1) for l in f if '=' in l)}
+
+
+def save(e):
+    with open(f'{S}/.env', 'w') as f:
+        f.writelines(f"{k}='{v}'\n" for k, v in e.items())
+    os.chmod(f'{S}/.env', 0o600)
+
+
+def ask(q, default='', secret=False, blank=False):
+    while True:
+        p = f'{q}' + (f' [{default}]' if default else '') + ': '
+        a = (getpass.getpass(p) if secret else input(p)).strip() or default
+        if "'" in a:
+            print("Please avoid the ' character.")
+        elif a or blank:
+            return a
+
+
+def winpath(path):
+    """A Windows path like D:\\Media, as BenchBox's Linux sees it (/mnt/d/Media). Other paths are left as they are."""
+    path = path.strip().strip('"')  # Windows' "Copy as path" adds quotes
+    m = re.match(r'^([A-Za-z]):(?:[\\/](.*))?$', path)
+    if m:
+        path = f"/mnt/{m.group(1).lower()}/" + (m.group(2) or '').replace('\\', '/')
+    return path.rstrip('/') or '/'
+
+
+WINDOWS = os.environ.get('WSL') == '1'  # set by the wrapper when BenchBox runs inside Windows
+
+
+def hostfile(path):
+    """A path on the server, as this container sees it (the wrapper mounts / read-only at /host)."""
+    path = winpath(path)
+    if path.startswith('~'):
+        path = (os.environ.get('HOST_HOME') or '/root') + path[1:]
+    if not path.startswith('/'):
+        path = os.path.join(os.environ.get('HOST_PWD', '/'), path)
+    return '/host' + os.path.normpath(path)
+
+
+def media(e):
+    """Where movies, shows and music live: a new folder, or the one you already have, used as it is."""
+    print('\nYour media folder.')
+    if not ask('Do you already have movies or shows on this computer? y/n', 'n').lower().startswith('y'):
+        e['DATA'] = winpath(ask('Folder for your media. BenchBox makes Movies, TV and Music folders in it',
+                                'C:\\BenchBox\\Media' if WINDOWS else '/srv/media'))
+        return
+    print('Type the folder that holds them, for example ' + ('D:\\Media' if WINDOWS else '/mnt/media') + '. '
+          'BenchBox uses your files where they are.\nIt never moves, renames or deletes them.')
+    while True:
+        t = ask('Folder that holds your movies and shows')
+        h = hostfile(t)
+        if os.path.isdir(h):
+            break
+        print(f"I can't find {t}. Check the spelling (capital letters count) and try again.")
+    e['DATA'] = h[5:]
+    subs = sorted(x for x in os.listdir(h) if os.path.isdir(os.path.join(h, x)) and not x.startswith('.'))
+    if subs:
+        print('Folders in it: ' + ', '.join(subs))
+    for key, (default, label, names) in FOLDERS.items():
+        guess = next((x for x in subs if x.lower() in names), default)
+        while True:
+            n = ask(f'{label} inside it (a new one is made if it is not there)', guess).strip('/')
+            if n.startswith('.') or '..' in n.split('/'):
+                print(f"Type the name of a folder inside {e['DATA']}, like {default}.")
+                continue
+            break
+        e[key] = n
+        d = os.path.join(h, n)
+        if os.path.isdir(d):
+            c = len(os.listdir(d))
+            print(f"  Using {e['DATA']}/{n} ({c} item{'' if c == 1 else 's'} in it)")
+            if str(os.stat(d).st_uid) != e['PUID']:  # the apps run as you, so they can only add to folders you own
+                print(f"  That folder belongs to another user, so the apps can play from it but may not be able to add to it.\n"
+                      f"  To let them, run this after setup: sudo chown -R {e['PUID']}:{e['PGID']} '{e['DATA']}/{n}'")
+
+
+def custom(e):
+    """Your own WireGuard or OpenVPN server, or a provider Gluetun doesn't list, from its settings file."""
+    while True:
+        f = hostfile(ask('Path to your WireGuard .conf or OpenVPN .ovpn file'))
+        try:
+            text = open(f).read()
+            break
+        except OSError:
+            print(f"Can't read {f[5:]}. Check the path and try again.")
+    if '[Interface]' in text and '[Peer]' in text:
+        c, sec = {}, ''
+        for line in text.splitlines():
+            line = line.split('#')[0].strip()
+            if line.startswith('['):
+                sec = line.strip('[]').lower()
+            elif '=' in line:
+                k, v = (x.strip() for x in line.split('=', 1))
+                c.setdefault(f'{sec}.{k.lower()}', v)
+        try:
+            host, port = c['peer.endpoint'].rsplit(':', 1)
+            e.update(VPN_TYPE='wireguard', WG_KEY=c['interface.privatekey'], WG_PUBLIC_KEY=c['peer.publickey'],
+                     WG_ADDRESS=','.join(a if '/' in a else a + '/32' for a in (x.strip() for x in c['interface.address'].split(',')) if ':' not in a),
+                     WG_ENDPOINT_IP=socket.gethostbyname(host.strip('[]')), WG_ENDPOINT_PORT=port)
+        except (KeyError, ValueError, OSError) as x:
+            sys.exit(f'That WireGuard file is missing something BenchBox needs ({x}). It needs PrivateKey, Address, '
+                     'PublicKey and Endpoint.')
+        if c.get('peer.presharedkey'):
+            e['WG_PRESHARED_KEY'] = c['peer.presharedkey']
+        print(f"WireGuard server: {e['WG_ENDPOINT_IP']} port {port}")
+    else:
+        if re.search(r'^\s*(ca|cert|key|tls-auth|tls-crypt)\s+\S', text, re.M):
+            sys.exit('That .ovpn file points to separate certificate files. Use one with the certificates inside it.')
+        os.makedirs(f'{S}/config/gluetun', exist_ok=True)
+        with open(f'{S}/config/gluetun/custom.ovpn', 'w') as o:
+            o.write(text)
+        os.chmod(f'{S}/config/gluetun/custom.ovpn', 0o600)
+        e.update(VPN_TYPE='openvpn', OVPN_CONFIG='/gluetun/custom.ovpn')
+        if re.search(r'^\s*auth-user-pass\s*$', text, re.M):
+            e['VPN_USER'] = ask('VPN username')
+            e['VPN_PASS'] = ask('VPN password', secret=True)
+    port = ask('Port you forwarded on your VPN server for torrents (leave blank if none)', blank=True)
+    if port and not port.isdigit():
+        sys.exit('The port should be a number, like 51413.')
+    if port:
+        e['VPN_PORT'] = port
+    e['PORT_FORWARDING'] = 'off'
+
+
+def wizard():
+    print("\nBenchBox setup, from Kelly's Workbench (kellysworkbench.com)\n")
+    e = {'PUID': os.environ.get('HOST_UID', '1000'), 'PGID': os.environ.get('HOST_GID', '1000'),
+         'TZ': os.environ.get('TZ', 'UTC')}
+    media(e)
+    e['ADMIN_USER'] = ask('Login name for the apps', 'admin')
+    e['ADMIN_PASS'] = secrets.token_urlsafe(14)
+    print('VPN provider, as Gluetun names it, for example: private internet access, protonvpn, mullvad, surfshark, nordvpn')
+    print('Or type custom to use your own WireGuard or OpenVPN server, or any provider\'s settings file.')
+    p = e['VPN_PROVIDER'] = ask('VPN provider', 'private internet access').lower()
+    if p == 'custom':
+        custom(e)
+    else:
+        t = e['VPN_TYPE'] = ask('VPN type, openvpn or wireguard', 'openvpn').lower()
+        if t == 'wireguard':
+            e['WG_KEY'] = ask('WireGuard private key', secret=True)
+            e['WG_ADDRESS'] = ask('WireGuard address, for example 10.2.0.2/32')
+        else:
+            e['VPN_USER'] = ask('VPN username')
+            e['VPN_PASS'] = ask('VPN password', secret=True)
+        pia = p == 'private internet access'
+        e['SERVER_REGIONS' if pia else 'SERVER_COUNTRIES'] = ask('Server location', 'CA Toronto' if pia else 'Canada')
+        e['PORT_FORWARDING'] = 'on' if p in PF else 'off'
+    print('\nOptional apps. Type y or n, or press Enter for the answer in brackets. You can change these later.')
+    on = [a for a, (what, d) in OPTIONAL.items() if ask(f'Include {a} ({what})? y/n', d).lower().startswith('y')]
+    if 'tailscale' in on and hosttailscale():
+        on.remove('tailscale')
+        print("Tailscale is already on this computer, so BenchBox doesn't need its own. Your apps already work away from home.")
+    elif 'tailscale' in on:
+        print('Tailscale signs in with a link, or with an auth key from login.tailscale.com (Settings, then Keys).')
+        e['TS_AUTHKEY'] = ask('Tailscale auth key, or press Enter to get a sign-in link instead', blank=True)
+    e['COMPOSE_PROFILES'] = ','.join(on)
+    save(e)
+
+
+def hosttailscale():  # Tailscale installed on the server itself
+    return os.path.exists('/sys/class/net/tailscale0') and not running('tailscale')
+
+
+def running(name):
+    return subprocess.run(['docker', 'inspect', name], capture_output=True).returncode == 0
+
+
+def tailnet(wait=0):
+    """BenchBox's Tailscale: its state, address and name, or the link to sign in."""
+    for _ in range(max(1, wait // 2)):
+        r = subprocess.run(['docker', 'exec', 'tailscale', 'tailscale', 'status', '--json'], capture_output=True, text=True)
+        try:
+            j = json.loads(r.stdout)
+        except ValueError:
+            j = {}
+        me = j.get('Self') or {}
+        t = dict(state=j.get('BackendState', ''), link=j.get('AuthURL', ''),
+                 ip=next((i for i in me.get('TailscaleIPs') or [] if '.' in i), ''), name=(me.get('DNSName') or '').split('.')[0])
+        if t['state'] == 'Running' and t['ip'] or t['link']:
+            return t
+        if wait:
+            time.sleep(2)
+    return t
+
+
+def tailscale():
+    if 'tailscale' not in load().get('COMPOSE_PROFILES', '').split(','):
+        sys.exit('Tailscale is off. Turn it on with: benchbox enable tailscale')
+    t = tailnet(wait=30)
+    if t['state'] == 'Running' and t['ip']:
+        print(f"Tailscale is on. Away from home, open http://{t['name'] or t['ip']}:8888 for the dashboard and "
+              f"http://{t['name'] or t['ip']}:8096 for Jellyfin, on any phone or computer signed in to your Tailscale.")
+    elif t['link']:
+        print(f"Open this link to sign in to Tailscale and add BenchBox:\n  {t['link']}\nThen run: benchbox tailscale")
+    else:
+        print("Tailscale isn't ready yet. Wait a minute and run: benchbox tailscale   (or check: docker logs tailscale)")
+
+
+# ---------- docker ----------
+def dc(*args):
+    if subprocess.run(['docker', 'compose', *args], cwd=S).returncode:
+        sys.exit(f"docker compose {args[0]} failed. If the VPN didn't connect, check: docker logs gluetun")
+
+
+def lanip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.connect(('1.1.1.1', 80))  # no traffic is sent; this finds the address other devices reach the server on
+    return s.getsockname()[0]
+
+
+def prepare(e):
+    on = set(e.get('COMPOSE_PROFILES', '').split(','))
+    if not e.get('GLUETUN_KEY'):  # the dashboard's key for reading the VPN status
+        e['GLUETUN_KEY'] = secrets.token_urlsafe(18)
+    if 'immich' in on and not e.get('IMMICH_DB_PASS'):
+        e['IMMICH_DB_PASS'] = secrets.token_hex(16)
+    e['LAN_IP'] = lanip()  # Pi-hole answers DNS on this address only, so it doesn't clash with Ubuntu's own
+    save(e)
+    shutil.copy('/app/compose.yml', f'{S}/compose.yml')
+    if 'vaultwarden' in on and not os.path.exists(f'{S}/config/vaultwarden/cert.pem'):
+        # Vaultwarden only works over https; a self-signed certificate is enough inside your house
+        os.makedirs(f'{S}/config/vaultwarden', exist_ok=True)
+        subprocess.run(['docker', 'run', '--rm', '-v', f'{S}/config/vaultwarden:/data', '--entrypoint', 'openssl',
+                        'vaultwarden/server:latest', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '3650',
+                        '-subj', '/CN=benchbox', '-addext',
+                        f"subjectAltName=IP:{e['LAN_IP']},DNS:{socket.gethostname()},DNS:localhost",
+                        '-keyout', '/data/key.pem', '-out', '/data/cert.pem'], check=True, capture_output=True)
+    u, g = e['PUID'], e['PGID']
+    dirs = [e.get(k, v[0]) for k, v in FOLDERS.items()] + ['downloads/torrents', 'downloads/usenet'] + (['Immich'] if 'immich' in on else [])
+    # makes only what's missing; folders you already have are left exactly as they are
+    mk = ' ; '.join(f'[ -d {q} ] || {{ mkdir -p {q} && chown {u}:{g} {q}; }}' for q in (shlex.quote('/d/' + d) for d in dirs))
+    subprocess.run(['docker', 'run', '--rm', '-v', f"{e['DATA']}:/d", '--entrypoint', 'sh', 'benchbox', '-c', mk], check=True)
+    os.makedirs(f'{S}/config/seerr', exist_ok=True)
+    os.chown(f'{S}/config/seerr', 1000, 1000)  # Seerr runs as uid 1000
+    p = f'{S}/config/qbittorrent/qBittorrent/qBittorrent.conf'
+    if not os.path.exists(p):  # qBittorrent login and save folder, before its first start
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        salt = os.urandom(16)
+        key = hashlib.pbkdf2_hmac('sha512', e['ADMIN_PASS'].encode(), salt, 100000, 64)
+        pw = f'@ByteArray({base64.b64encode(salt).decode()}:{base64.b64encode(key).decode()})'
+        with open(p, 'w') as f:
+            f.write('[BitTorrent]\nSession\\DefaultSavePath=/data/downloads/torrents\n'
+                    + (f"Session\\Port={e['VPN_PORT']}\n" if e.get('VPN_PORT') else '') + '\n'
+                    f"[Preferences]\nWebUI\\LocalHostAuth=false\nWebUI\\Username={e['ADMIN_USER']}\n"
+                    f'WebUI\\Password_PBKDF2="{pw}"\n')
+        for d in (f'{S}/config/qbittorrent', os.path.dirname(p), p):
+            os.chown(d, int(u), int(g))
+
+
+# ---------- wiring (like SparkBox's arr-bootstrap; safe to re-run) ----------
+def api(url, key=None, method='GET', body=None, headers=None):
+    h = {'Content-Type': 'application/json', **({'X-Api-Key': key} if key else {}), **(headers or {})}
+    req = urllib.request.Request(url, json.dumps(body).encode() if body is not None else None, h, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            t = r.read()
+    except urllib.error.HTTPError as x:
+        if method == 'GET':
+            raise
+        sys.exit(f'{method} {url.split("?")[0]} failed ({x.code}): {x.read().decode()[:400]}')
+    return json.loads(t) if t else None
+
+
+def until(fn, what):
+    """Retry while an app is still starting (first start can take a few minutes)."""
+    for _ in range(150):
+        try:
+            return fn()
+        except (OSError, AttributeError, urllib.error.URLError, ConnectionError):
+            time.sleep(2)
+    sys.exit(f'{what} did not come up within 5 minutes')
+
+
+def apikey(app, file, pattern, check):
+    def get():
+        with open(f'{S}/config/{app}/{file}') as f:
+            k = re.search(pattern, f.read(), re.M).group(1)
+        api(check.format(key=k), k)
+        return k
+    return until(get, app)
+
+
+def fill(schema, impl, name, **fields):
+    s = next(x for x in schema if x['implementation'] == impl)
+    s['name'] = name
+    for f in s['fields']:
+        if f['name'] in fields:
+            f['value'] = fields[f['name']]
+    return s
+
+
+def login(base, key, e):
+    h = api(f'{base}/config/host', key)
+    if h.get('authenticationMethod') != 'forms':
+        h.update(authenticationMethod='forms', authenticationRequired='enabled', username=e['ADMIN_USER'],
+                 password=e['ADMIN_PASS'], passwordConfirmation=e['ADMIN_PASS'])
+        api(f'{base}/config/host/{h["id"]}', key, 'PUT', h)
+
+
+def wire():
+    e = load()
+    on = set(filter(None, e.get('COMPOSE_PROFILES', '').split(',')))
+    arrs = {k: v for k, v in ARRS.items() if k != 'lidarr' or 'lidarr' in on}
+    user, pw = e['ADMIN_USER'], e['ADMIN_PASS']
+
+    sab = None
+    if 'sabnzbd' in on:
+        sab = apikey('sabnzbd', 'sabnzbd.ini', r'^api_key = (\w+)', 'http://localhost:8085/api?mode=version&apikey={key}')
+        sets = [dict(section='misc', keyword='download_dir', value='/data/downloads/usenet/incomplete'),
+                dict(section='misc', keyword='complete_dir', value='/data/downloads/usenet/complete')]
+        sets += [dict(section='categories', name=c[3], dir=c[3]) for c in arrs.values()]
+        for s in sets:
+            api('http://localhost:8085/api?' + urllib.parse.urlencode(s | dict(mode='set_config', apikey=sab, output='json')), sab)
+        print('sabnzbd: download folders and categories set')
+
+    keys = {}
+    for app, (v, root, catf, cat) in arrs.items():
+        root = folder(e, root)
+        base = f'http://localhost:{PORTS[app]}/api/{v}'
+        key = keys[app] = apikey(app, 'config.xml', r'<ApiKey>(\w+)</ApiKey>', base + '/system/status?apikey={key}')
+        login(base, key, e)
+        if not any(r['path'].rstrip('/') == root for r in api(f'{base}/rootfolder', key)):
+            body = {'path': root}
+            if app == 'lidarr':
+                body.update(name='Music', defaultQualityProfileId=api(f'{base}/qualityprofile', key)[0]['id'],
+                            defaultMetadataProfileId=api(f'{base}/metadataprofile', key)[0]['id'])
+            api(f'{base}/rootfolder', key, 'POST', body)
+        have = {c['name'] for c in api(f'{base}/downloadclient', key)}
+        schema = api(f'{base}/downloadclient/schema', key)
+        # forceSave: qBittorrent sits behind the VPN, which may still be connecting
+        if 'qBittorrent' not in have:
+            api(f'{base}/downloadclient?forceSave=true', key, 'POST',
+                fill(schema, 'QBittorrent', 'qBittorrent', host='gluetun', port=8080, username=user, password=pw) | {'enable': True})
+        if sab and 'SABnzbd' not in have:
+            api(f'{base}/downloadclient?forceSave=true', key, 'POST',
+                fill(schema, 'Sabnzbd', 'SABnzbd', host='sabnzbd', port=8080, apiKey=sab, **{catf: cat}) | {'enable': True})
+        print(f'{app}: login, {root}, download clients set')
+
+    if 'jellyfin' in on:
+        jellyfin(user, pw, on, e)
+
+    base = 'http://localhost:9696/api/v1'
+    key = apikey('prowlarr', 'config.xml', r'<ApiKey>(\w+)</ApiKey>', base + '/system/status?apikey={key}')
+    login(base, key, e)
+    have = {a['name'] for a in api(f'{base}/applications', key)}
+    schema = api(f'{base}/applications/schema', key)
+    for app in arrs:
+        if app.title() not in have:
+            a = fill(schema, app.title(), app.title(), prowlarrUrl='http://prowlarr:9696',
+                     baseUrl=f'http://{app}:{PORTS[app]}', apiKey=keys[app]) | {'syncLevel': 'fullSync'}
+            api(f'{base}/applications?forceSave=true', key, 'POST', a)
+    tags = {t['label']: t['id'] for t in api(f'{base}/tag', key)}
+    tag = tags.get('byparr') or api(f'{base}/tag', key, 'POST', {'label': 'byparr'})['id']
+    if not any(p['name'] == 'Byparr' for p in api(f'{base}/indexerproxy', key)):
+        def byparr_up():  # Prowlarr tests the proxy on save
+            try:
+                urllib.request.urlopen('http://localhost:8191', timeout=5)
+            except urllib.error.HTTPError:
+                pass
+        until(byparr_up, 'byparr')
+        p = fill(api(f'{base}/indexerproxy/schema', key), 'FlareSolverr', 'Byparr', host='http://byparr:8191/') | {'tags': [tag]}
+        api(f'{base}/indexerproxy?forceSave=true', key, 'POST', p)
+    print('prowlarr: login, synced to ' + ', '.join(arrs) + "; Byparr proxy for indexers tagged 'byparr'")
+
+
+def jellyfin(user, pw, on, e):
+    j = 'http://localhost:8096'
+    auth = 'MediaBrowser Client="BenchBox", Device="BenchBox", DeviceId="benchbox", Version="1"'
+    info = until(lambda: api(f'{j}/System/Info/Public'), 'jellyfin')
+    if not info.get('StartupWizardCompleted'):
+        until(lambda: api(f'{j}/Startup/User'), 'jellyfin setup')
+        api(f'{j}/Startup/Configuration', None, 'POST', {'UICulture': 'en-US', 'MetadataCountryCode': 'US', 'PreferredMetadataLanguage': 'en'})
+        api(f'{j}/Startup/User', None, 'POST', {'Name': user, 'Password': pw})
+        api(f'{j}/Startup/RemoteAccess', None, 'POST', {'EnableRemoteAccess': True, 'EnableAutomaticPortMapping': False})
+        api(f'{j}/Startup/Complete', None, 'POST')
+    tok = api(f'{j}/Users/AuthenticateByName', None, 'POST', {'Username': user, 'Pw': pw}, {'Authorization': auth})['AccessToken']
+    h = {'Authorization': f'{auth}, Token="{tok}"'}
+    have = {f['Name'] for f in api(f'{j}/Library/VirtualFolders', headers=h)}
+    added = False
+    for name, (kind, key) in JF_LIBS.items():
+        if name not in have and (name != 'Music' or 'lidarr' in on or key in e):
+            q = urllib.parse.urlencode(dict(name=name, collectionType=kind, refreshLibrary='false'))
+            api(f'{j}/Library/VirtualFolders?{q}', None, 'POST', {'LibraryOptions': {'PathInfos': [{'Path': folder(e, key)}]}}, h)
+            added = True
+    if added:  # the first scan finds what's already in your folders
+        api(f'{j}/Library/Refresh', None, 'POST', None, h)
+    print('jellyfin: login and libraries set' + (', scanning your folders' if added else ''))
+
+
+# ---------- commands ----------
+def logins():
+    e = load()
+    ip = lanip()
+    on = ['dashboard', 'prowlarr', 'sonarr', 'radarr', 'qbittorrent', 'byparr'] + e.get('COMPOSE_PROFILES', '').split(',')
+    print(f"\nDashboard: http://{ip}:8888")
+    print(f"Login for every app: {e['ADMIN_USER']} / {e['ADMIN_PASS']}")
+    for a in filter(None, on):
+        if PORTS[a]:
+            print(f"  {a:12} {'https' if a == 'vaultwarden' else 'http'}://{ip}:{PORTS[a]}")
+    notes = {'immich': 'Immich: make your own account the first time you open it.',
+             'vaultwarden': "Vaultwarden: make your account on first visit. Your browser warns about the certificate; that's expected at home.",
+             'pihole': f'Pi-hole: to block ads on every device, set your router\'s DNS server to {ip}. Its password is the one above.'}
+    for a, n in notes.items():
+        if a in on:
+            print(n)
+    if 'tailscale' in on:
+        t = tailnet()
+        print(f"Tailscale: away from home, use {t['name'] or t['ip']} in place of {ip}, for example http://{t['name'] or t['ip']}:8888"
+              if t['ip'] else 'Tailscale: not signed in yet. Run: benchbox tailscale')
+    if 'MOVIES_DIR' in e:
+        print('Your own movies and shows: Jellyfin is scanning them now. To have Sonarr and Radarr keep track of them too,\n'
+              'open each one and choose Library Import (under Series in Sonarr, Movies in Radarr). Your files stay where they are.')
+    print('VPN check: docker exec gluetun wget -qO- https://ipinfo.io/ip')
+
+
+# ---------- backups (taken before every update) ----------
+def backup(why='by hand'):
+    os.makedirs(f'{S}/backups', exist_ok=True)
+    name = f"{S}/backups/benchbox-{time.strftime('%Y-%m-%d-%H%M%S')}.tar.gz"
+    def keep(t):
+        return None if set(t.name.split('/')) & SKIP else t
+    with tarfile.open(name, 'w:gz') as t:
+        for n in ('.env', 'compose.override.yml', 'config'):
+            if os.path.exists(f'{S}/{n}'):
+                t.add(f'{S}/{n}', n, filter=keep)
+    os.chmod(name, 0o600)
+    for old in sorted(glob.glob(f'{S}/backups/benchbox-*.tar.gz'))[:-KEEP]:
+        os.remove(old)
+    print(f'Backup saved ({why}): {name} ({os.path.getsize(name) // 1048576} MB)')
+    return name
+
+
+def restore(name=''):
+    have = sorted(glob.glob(f'{S}/backups/benchbox-*.tar.gz'))
+    if not have:
+        sys.exit('No backups yet. BenchBox makes one before every update, or run: benchbox backup')
+    if not name:
+        print('Backups, newest last:')
+        for h in have:
+            print('  ' + os.path.basename(h)[9:-7])
+        name = ask('Which one to restore', os.path.basename(have[-1])[9:-7])
+    f = next((h for h in have if name in h), None)
+    if not f:
+        sys.exit(f'No backup called {name}')
+    if ask(f'This puts every app back to its settings from {os.path.basename(f)[9:-7]}. Type yes to go on') != 'yes':
+        sys.exit('Nothing changed.')
+    dc('stop')
+    for n in ('.env', 'compose.override.yml', 'config'):
+        p = f'{S}/{n}'
+        shutil.rmtree(p) if os.path.isdir(p) else os.path.exists(p) and os.remove(p)
+    with tarfile.open(f) as t:
+        t.extractall(S, filter='tar')
+    prepare(load())
+    dc('up', '-d', '--quiet-pull', '--remove-orphans')
+    print('Restored. Your apps are starting with their old settings.')
+
+
+def uninstall():
+    print('This stops and removes every BenchBox app. Your movies, shows, music and photos in '
+          f"{load().get('DATA', 'your media folder')} are not touched.")
+    if ask('Type yes to remove BenchBox') != 'yes':
+        sys.exit('Nothing changed.')
+    keep = ask('Keep your settings and backups in /opt/benchbox, so a reinstall picks up where you left off? y/n', 'y')
+    images = subprocess.run(['docker', 'compose', 'config', '--images'], cwd=S, capture_output=True, text=True).stdout.split()
+    dc('down', '--remove-orphans')
+    for i in images:
+        if i != 'benchbox':
+            subprocess.run(['docker', 'rmi', i], capture_output=True)
+    if not keep.lower().startswith('y'):
+        for n in os.listdir(S):
+            p = f'{S}/{n}'
+            shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.remove(p)
+    print('BenchBox apps removed.')
+
+
+# ---------- update check (the benchbox-updates container runs "watch") ----------
+def digest(image):
+    """The digest a registry serves now for image:tag, or None if it can't tell."""
+    if '@' in image:
+        return None  # pinned on purpose
+    name, tag = (image.rsplit(':', 1) if ':' in image.split('/')[-1] else (image, 'latest'))
+    first = name.split('/')[0]
+    if '.' in first or ':' in first:
+        reg, repo = first, name.split('/', 1)[1]
+    else:
+        reg, repo = 'docker.io', name if '/' in name else f'library/{name}'
+    reg = 'registry-1.docker.io' if reg == 'docker.io' else reg
+    url = f'https://{reg}/v2/{repo}/manifests/{tag}'
+    h = {'Accept': ', '.join(('application/vnd.oci.image.index.v1+json', 'application/vnd.docker.distribution.manifest.list.v2+json',
+                              'application/vnd.oci.image.manifest.v1+json', 'application/vnd.docker.distribution.manifest.v2+json'))}
+    for _ in range(2):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=h, method='HEAD'), timeout=20) as r:
+                return r.headers.get('Docker-Content-Digest')
+        except urllib.error.HTTPError as x:
+            auth = x.headers.get('WWW-Authenticate', '')
+            if x.code != 401 or not auth.startswith('Bearer') or 'Authorization' in h:
+                return None
+            p = dict(re.findall(r'(\w+)="([^"]*)"', auth))
+            q = urllib.parse.urlencode({k: v for k, v in p.items() if k in ('service', 'scope')})
+            try:
+                t = json.load(urllib.request.urlopen(f"{p['realm']}?{q}", timeout=20))
+            except (OSError, ValueError, KeyError):
+                return None
+            h['Authorization'] = 'Bearer ' + (t.get('token') or t.get('access_token', ''))
+        except OSError:
+            return None
+    return None
+
+
+def check():
+    """Writes updates.json: which apps have a newer image, and whether BenchBox itself has a new version."""
+    cfg = json.loads(subprocess.run(['docker', 'compose', 'config', '--format', 'json'], cwd=S,
+                                    capture_output=True, text=True).stdout or '{}')
+    apps = []
+    for svc, c in sorted(cfg.get('services', {}).items()):
+        img = c.get('image', '')
+        if not img or img == 'benchbox' or svc.startswith('immich-'):
+            continue
+        r = subprocess.run(['docker', 'image', 'inspect', '-f', '{{json .RepoDigests}}', img], capture_output=True, text=True)
+        have = {d.split('@')[-1] for d in json.loads(r.stdout or 'null') or []}
+        now = digest(img)
+        if have and now and now not in have:
+            apps.append(svc)
+    try:
+        latest = urllib.request.urlopen(f'{URL}/VERSION', timeout=20).read().decode().strip()
+    except OSError:
+        latest = ''
+    out = {'checked': int(time.time()), 'apps': apps, 'version': VERSION,
+           'benchbox': latest if latest and latest != VERSION else ''}
+    with open(f'{S}/updates.json.tmp', 'w') as f:
+        json.dump(out, f)
+    os.replace(f'{S}/updates.json.tmp', f'{S}/updates.json')
+    return out
+
+
+def notify(text):
+    u = load().get('NTFY_URL')
+    if u:
+        try:
+            urllib.request.urlopen(urllib.request.Request(u, text.encode(), {'Title': 'BenchBox', 'Tags': 'package'}), timeout=20)
+        except OSError as x:
+            print(f'Phone notification failed: {x}')
+
+
+def watch():
+    hours = float(os.environ.get('CHECK_HOURS', '6'))
+    told = None
+    time.sleep(120)  # let the apps start first
+    while True:
+        try:
+            u = check()
+            nice = {'pihole': 'Pi-hole', 'qbittorrent': 'qBittorrent', 'sabnzbd': 'SABnzbd'}
+            news = [nice.get(a, a.title()) for a in sorted(u['apps'])] + ([f"BenchBox {u['benchbox']}"] if u['benchbox'] else [])
+            if news and news != told:
+                notify('Updates ready for ' + ', '.join(news) + '. Run: benchbox update')
+            told = news
+        except Exception as x:  # keep watching even if one check fails
+            print(f'update check failed: {x}', flush=True)
+        time.sleep(hours * 3600)
+
+
+def profiles(op, app):
+    if app not in OPTIONAL:
+        sys.exit('Optional apps: ' + ' '.join(OPTIONAL))
+    e = load()
+    p = [a for a in e.get('COMPOSE_PROFILES', '').split(',') if a and a != app] + ([app] if op == 'add' else [])
+    e['COMPOSE_PROFILES'] = ','.join(p)
+    save(e)
+
+
+def main(cmd='', app=''):
+    if cmd == 'install':
+        if not os.path.exists(f'{S}/.env'):
+            wizard()
+        prepare(load())
+        dc('pull', '-q')
+        dc('up', '-d', '--quiet-pull', '--remove-orphans')
+        wire()
+        logins()
+        if 'tailscale' in load().get('COMPOSE_PROFILES', '').split(','):
+            tailscale()
+    elif cmd == 'up':
+        prepare(load())
+        dc('up', '-d', '--quiet-pull', '--remove-orphans')
+    elif cmd == 'update':
+        prepare(load())
+        dc('pull', '-q')  # download first, so the apps are only stopped for the backup itself
+        dc('stop')
+        backup('before update')
+        dc('up', '-d', '--quiet-pull', '--remove-orphans')
+        subprocess.run(['docker', 'image', 'prune', '-f'], stdout=subprocess.DEVNULL)
+        u = check()
+        if u['benchbox']:
+            print(f"BenchBox {u['benchbox']} is out (you have {VERSION}). Get it with: benchbox upgrade")
+    elif cmd == 'backup':
+        backup()
+    elif cmd == 'restore':
+        restore(app)
+    elif cmd == 'uninstall':
+        uninstall()
+    elif cmd == 'check':
+        u = check()
+        print('Updates ready for: ' + ', '.join(u['apps']) if u['apps'] else 'All apps are up to date.')
+        if u['benchbox']:
+            print(f"BenchBox {u['benchbox']} is out (you have {VERSION}). Get it with: benchbox upgrade")
+    elif cmd == 'watch':
+        watch()
+    elif cmd == 'notify':
+        e = load()
+        if app == 'off':
+            e.pop('NTFY_URL', None)
+        elif app.startswith('https://'):
+            e['NTFY_URL'] = app
+        else:
+            sys.exit('Usage: benchbox notify https://ntfy.sh/your-own-topic   (or: benchbox notify off)')
+        save(e)
+        notify('BenchBox will tell you here when updates are ready.')
+        print('Saved.' if app != 'off' else 'Phone notifications off.')
+    elif cmd == 'wire':
+        wire()
+    elif cmd == 'enable':
+        if app == 'tailscale' and hosttailscale():
+            sys.exit("Tailscale is already on this computer, so BenchBox doesn't need its own. Your apps already work away from home.")
+        profiles('add', app)
+        prepare(load())
+        dc('up', '-d', '--quiet-pull')
+        wire()
+        if app == 'tailscale':
+            tailscale()
+    elif cmd == 'tailscale':
+        tailscale()
+    elif cmd == 'disable':
+        profiles('del', app)
+        dc('rm', '-sf', *([app, 'immich-ml', 'immich-redis', 'immich-db'] if app == 'immich' else [app]))
+    elif cmd == 'status':
+        dc('ps', '--format', 'table {{.Name}}\t{{.Status}}')
+    elif cmd == 'logins':
+        logins()
+    else:
+        sys.exit('Usage: benchbox install | up | update | upgrade | check | backup | restore [name] | wire | status | logins\n'
+                 '       | enable <app> | disable <app> | notify <ntfy url> | tailscale | uninstall')
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:3])
