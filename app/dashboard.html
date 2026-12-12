@@ -115,6 +115,8 @@ dd .sub{display:block;font:13px Inter,sans-serif;color:var(--faint);margin-top:2
 .dial text{fill:var(--ink);font:23px var(--mono)}
 .dial b{display:block;font:600 15px Inter,sans-serif;margin-top:-6px}
 .dial small{display:block;color:var(--faint);font:13px var(--mono)}
+.bk{margin:12px 0 0;font-size:15px;color:var(--dim)}.bk b{color:var(--ink);font-weight:600}.bk.warn b{color:var(--warn)}
+.bk code{font:14px var(--mono);background:rgba(0,0,0,.35);border:1px solid #2a3a52;border-radius:6px;padding:1px 6px}
 .scope{margin-top:10px;border-radius:12px;background:radial-gradient(ellipse at center,#0d2226,#050a0c);box-shadow:inset 0 0 0 1px #17353a,inset 0 0 30px #00000099;padding:10px 12px 8px}
 .scope svg{display:block;width:100%;height:110px}
 .scope .grid{stroke:#123030;stroke-width:1}
@@ -201,6 +203,7 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
       <h3>Server <span class="lamp" style="color:var(--blue)">LIVE</span></h3>
       <div class="dials" id="dials"></div>
       <div class="scope"><svg id="scope" viewBox="0 0 300 100" preserveAspectRatio="none" aria-label="CPU use over the last few minutes"></svg><small><span>CPU · last 6 min</span><span id="scopenow"></span></small></div>
+      <p class="bk" id="bk" hidden></p>
     </div>
     <div class="mod">
       <h3>VPN <span class="lamp" id="vpnlamp">…</span></h3>
@@ -292,7 +295,8 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
       ['pihole', 'Pi-hole', 8053, 'Blocks ads on your network', [['Blocked today', 4182, 'num'], ['Of all', '23%', 'text']]],
       ['tailscale', 'Tailscale', null, 'Opens your apps away from home', [['From', 'Anywhere', 'text']], 'Connected']
     ].map(([id, name, port, about, stats, state]) => ({id, name, port, about, stats, state, on: true, up: true, group: group(id)})),
-    updates: {apps: ['sonarr', 'radarr'], benchbox: ''}
+    updates: {apps: ['sonarr', 'radarr'], benchbox: ''},
+    backups: {last: Math.round(Date.now() / 1000) - 2 * 86400 - 5400, count: 3}
   };
 
   const statVal = ([, x, kind]) => kind === 'speed' ? speed(x) : String(x);
@@ -356,6 +360,16 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
       dial('Storage', pct(s.disk_total - s.disk_free, s.disk_total), `${size(s.disk_free)} free`);
     $('scope').innerHTML = scope(s.cpu_hist || []);
     $('scopenow').textContent = `now ${s.cpu}%`;
+    const b = d.backups, bk = $('bk');
+    bk.hidden = !b;
+    if (b && b.last) {
+      const when = new Date(b.last * 1000);
+      bk.className = 'bk' + (Date.now() - when > 30 * 864e5 ? ' warn' : '');
+      bk.innerHTML = `Last backup <b>${esc(when.toLocaleString([], {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}))}</b> · ${b.count} kept`;
+    } else if (b) {
+      bk.className = 'bk warn';
+      bk.innerHTML = '<b>No backups yet.</b> Type <code>benchbox backup</code> on your server to make one.';
+    }
 
     $('vpnlamp').textContent = v.on ? 'PROTECTED' : 'OFF';
     $('vpnlamp').className = 'lamp ' + (v.on ? 'ok' : 'bad');

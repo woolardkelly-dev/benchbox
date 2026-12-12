@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """BenchBox dashboard: one page with every app, the server's health, the VPN, downloads and new media."""
-import collections, json, os, re, ssl, threading, time, urllib.error, urllib.parse, urllib.request
+import collections, glob, json, os, re, ssl, threading, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -173,6 +173,12 @@ def tailscale(e):  # Tailscale runs on the server's own network, so its health c
         return False, None, []
 
 
+def backups():
+    """When the newest backup was made, and how many are kept."""
+    have = sorted(glob.glob(f'{S}/backups/benchbox-*.tar.gz'))
+    return dict(last=int(os.path.getmtime(have[-1])) if have else None, count=len(have))
+
+
 def updates():
     try:
         with open(f'{S}/updates.json') as f:
@@ -309,7 +315,7 @@ def status():
             apps.append(x)
         return dict(user=e.get('ADMIN_USER', 'admin'), system=system(), vpn=v,
                     torrents=t, usenet=u and u.result(), latest=new.result() if new else [],
-                    coming=cal.result(), apps=apps, updates=updates())
+                    coming=cal.result(), apps=apps, updates=updates(), backups=backups())
 
 
 class H(BaseHTTPRequestHandler):

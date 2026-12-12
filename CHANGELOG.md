@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1 (2026-12-12)
+
+- The dashboard shows when your settings were last backed up, and how many backups are kept. It turns yellow if there are none yet, or if the newest is more than 30 days old.
+
+Update with `sudo benchbox upgrade`.
+
 ## 1.1.0 (2026-12-12)
 
 The first public version of BenchBox, as published on kellysworkbench.com/benchbox.html on 2026-12-12.
