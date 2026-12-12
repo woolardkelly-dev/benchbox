@@ -14,15 +14,28 @@ OPTIONAL = {'jellyfin': ('plays your movies and shows on TV and phone', 'y'),
             'lidarr': ('finds music', 'y'),
             'bazarr': ('finds subtitles', 'y'),
             'seerr': ('lets family request movies and shows', 'y'),
+            'unpackerr': ('unzips downloads that come packed in .rar files, so Sonarr and Radarr can use them', 'y'),
+            'recyclarr': ('picks good quality settings for Sonarr and Radarr, from the TRaSH Guides', 'y'),
+            'cleanuparr': ('clears stuck and fake downloads; you finish its setup in its own page', 'y'),
+            'audiobookshelf': ('audiobooks and podcasts, with phone apps', 'n'),
             'immich': ('backs up phone photos, like Google Photos; needs 4 GB of memory', 'n'),
             'vaultwarden': ('your own password manager, works with the Bitwarden apps', 'n'),
             'pihole': ('blocks ads for every device in your house', 'n'),
+            'nextcloud': ('your own cloud for files, calendars and contacts, like Google Drive', 'n'),
+            'home-assistant': ('runs your smart home devices from one page', 'n'),
+            'uptime-kuma': ('watches your apps and websites and tells you when one goes down', 'n'),
             'tailscale': ('opens your apps from anywhere, like on your phone away from home; free account', 'n')}
 PORTS = {'dashboard': 8888, 'prowlarr': 9696, 'sonarr': 8989, 'radarr': 7878, 'qbittorrent': 8080, 'byparr': 8191,
          'jellyfin': 8096, 'sabnzbd': 8085, 'lidarr': 8686, 'bazarr': 6767, 'seerr': 5055,
-         'immich': 2283, 'vaultwarden': 8443, 'pihole': 8053, 'tailscale': None}
+         'unpackerr': None, 'recyclarr': 7982, 'cleanuparr': 11011, 'audiobookshelf': 13378,
+         'immich': 2283, 'vaultwarden': 8443, 'pihole': 8053, 'nextcloud': 8090, 'home-assistant': 8123,
+         'uptime-kuma': 3001, 'tailscale': None}
+NICE = {'pihole': 'Pi-hole', 'qbittorrent': 'qBittorrent', 'sabnzbd': 'SABnzbd', 'home-assistant': 'Home Assistant',
+        'uptime-kuma': 'Uptime Kuma', 'nextcloud-db': 'Nextcloud database'}
+SIDECARS = {'immich': ['immich-ml', 'immich-redis', 'immich-db'], 'nextcloud': ['nextcloud-db']}
 KEEP = 5  # backups kept in /opt/benchbox/backups
-SKIP = {'cache', 'logs', 'Logs', 'MediaCover', 'model-cache', 'transcodes'}  # rebuilt by the apps, left out of backups
+SKIP = {'cache', 'logs', 'Logs', 'MediaCover', 'model-cache', 'transcodes', 'resources'}  # rebuilt by the apps, left out of backups
+SKIP_PATHS = ('config/nextcloud/html',)  # Nextcloud's program files, put back from its image on start
 PF = {'private internet access', 'protonvpn'}  # Gluetun can forward a port with these
 # app: (api version, media folder, SABnzbd category field, SABnzbd category)
 ARRS = {'sonarr': ('v3', 'TV_DIR', 'tvCategory', 'tv'),
@@ -260,7 +273,13 @@ def prepare(e):
         e['GLUETUN_KEY'] = secrets.token_urlsafe(18)
     if 'immich' in on and not e.get('IMMICH_DB_PASS'):
         e['IMMICH_DB_PASS'] = secrets.token_hex(16)
+    if 'nextcloud' in on and not e.get('NC_DB_PASS'):
+        e['NC_DB_PASS'] = secrets.token_hex(16)
+    if 'recyclarr' in on and not e.get('RECYCLARR_KEY'):
+        e['RECYCLARR_KEY'] = secrets.token_hex(32)  # Recyclarr won't start without a key of 32 characters or more
     e['LAN_IP'] = lanip()  # Pi-hole answers DNS on this address only, so it doesn't clash with Ubuntu's own
+    # the addresses Nextcloud answers on; it only reads this the first time it starts
+    e['NC_DOMAINS'] = ' '.join(dict.fromkeys([e['LAN_IP'], socket.gethostname(), 'benchbox', 'localhost']))
     save(e)
     shutil.copy('/app/compose.yml', f'{S}/compose.yml')
     if 'vaultwarden' in on and not os.path.exists(f'{S}/config/vaultwarden/cert.pem'):
@@ -273,11 +292,26 @@ def prepare(e):
                         '-keyout', '/data/key.pem', '-out', '/data/cert.pem'], check=True, capture_output=True)
     u, g = e['PUID'], e['PGID']
     dirs = [e.get(k, v[0]) for k, v in FOLDERS.items()] + ['downloads/torrents', 'downloads/usenet'] + (['Immich'] if 'immich' in on else [])
+    dirs += ['Audiobooks', 'Podcasts'] if 'audiobookshelf' in on else []
     # makes only what's missing; folders you already have are left exactly as they are
     mk = ' ; '.join(f'[ -d {q} ] || {{ mkdir -p {q} && chown {u}:{g} {q}; }}' for q in (shlex.quote('/d/' + d) for d in dirs))
+    if 'nextcloud' in on:  # Nextcloud runs as www-data (33) and wants its files folder kept to itself
+        mk += ' ; [ -d /d/Nextcloud ] || { mkdir -p /d/Nextcloud && chown 33:33 /d/Nextcloud && chmod 770 /d/Nextcloud; }'
     subprocess.run(['docker', 'run', '--rm', '-v', f"{e['DATA']}:/d", '--entrypoint', 'sh', 'benchbox', '-c', mk], check=True)
     os.makedirs(f'{S}/config/seerr', exist_ok=True)
     os.chown(f'{S}/config/seerr', 1000, 1000)  # Seerr runs as uid 1000
+    # apps that run as you need their folders made by you; Docker would make them as root
+    mine = {'recyclarr': ['recyclarr'], 'unpackerr': ['unpackerr'],
+            'audiobookshelf': ['audiobookshelf', 'audiobookshelf/config', 'audiobookshelf/metadata']}
+    for d in (d for a, l in mine.items() if a in on for d in l):
+        if not os.path.exists(f'{S}/config/{d}'):
+            os.makedirs(f'{S}/config/{d}')
+            os.chown(f'{S}/config/{d}', int(u), int(g))
+    if 'nextcloud' in on:
+        for d in ('html', 'config', 'apps'):
+            if not os.path.exists(f'{S}/config/nextcloud/{d}'):
+                os.makedirs(f'{S}/config/nextcloud/{d}')
+                os.chown(f'{S}/config/nextcloud/{d}', 33, 33)
     p = f'{S}/config/qbittorrent/qBittorrent/qBittorrent.conf'
     if not os.path.exists(p):  # qBittorrent login and save folder, before its first start
         os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -382,6 +416,11 @@ def wire():
                 fill(schema, 'Sabnzbd', 'SABnzbd', host='sabnzbd', port=8080, apiKey=sab, **{catf: cat}) | {'enable': True})
         print(f'{app}: login, {root}, download clients set')
 
+    if 'unpackerr' in on:
+        unpackerr(keys, e)
+    if 'recyclarr' in on:
+        recyclarr(keys, e)
+
     if 'jellyfin' in on:
         jellyfin(user, pw, on, e)
 
@@ -407,6 +446,73 @@ def wire():
         p = fill(api(f'{base}/indexerproxy/schema', key), 'FlareSolverr', 'Byparr', host='http://byparr:8191/') | {'tags': [tag]}
         api(f'{base}/indexerproxy?forceSave=true', key, 'POST', p)
     print('prowlarr: login, synced to ' + ', '.join(arrs) + "; Byparr proxy for indexers tagged 'byparr'")
+
+
+def owned(path, text, e, mode=0o600):
+    """Writes a settings file for an app that runs as you. True if it changed."""
+    if os.path.exists(path) and open(path).read() == text:
+        return False
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        f.write(text)
+    os.chmod(path, mode)
+    os.chown(path, int(e['PUID']), int(e['PGID']))
+    return True
+
+
+def unpackerr(keys, e):
+    # Unpackerr watches each app's download queue and unpacks .rar downloads where the app expects them
+    text = ''.join(f"UN_{a.upper()}_0_URL=http://{a}:{PORTS[a]}\nUN_{a.upper()}_0_API_KEY={k}\n"
+                   f"UN_{a.upper()}_0_PATHS_0=/data/downloads\n" for a, k in keys.items())
+    if owned(f'{S}/config/unpackerr/unpackerr.env', text, e):
+        dc('up', '-d', '--quiet-pull', 'unpackerr')  # starts it again with the keys
+    print('unpackerr: watching ' + ', '.join(keys))
+
+
+# TRaSH Guides profiles, the same as Recyclarr's own templates web-1080p (Sonarr) and hd-bluray-web (Radarr)
+RECYCLARR = '''# Made by BenchBox. Recyclarr syncs this to Sonarr and Radarr every night at midnight.
+# You can change it here or in Recyclarr's own page; BenchBox won't write over it.
+sonarr:
+  sonarr:
+    base_url: http://sonarr:8989
+    api_key: {sonarr}
+    quality_definition:
+      type: series
+    quality_profiles:
+      - trash_id: 72dae194fc92bf828f32cde7744e51a1  # WEB-1080p
+        reset_unmatched_scores:
+          enabled: true
+    custom_format_groups:
+      add:
+        - trash_id: 158188097a58d7687dee647e04af0da3  # [Optional] Golden Rule HD
+        - trash_id: 74aff4168620ed49dcc67e92b2c2a5b4  # [Optional] Language Profiles
+        - trash_id: 85fae4a2294965b75710ef2989c850eb  # [Streaming Services] HD/UHD boost
+        - trash_id: 59c3af66780d08332fdc64e68297098f  # [Unwanted] Unwanted Formats
+
+radarr:
+  radarr:
+    base_url: http://radarr:7878
+    api_key: {radarr}
+    quality_definition:
+      type: movie
+    quality_profiles:
+      - trash_id: d1d67249d3890e49bc12e275d989a7e9  # HD Bluray + WEB
+        reset_unmatched_scores:
+          enabled: true
+    custom_format_groups:
+      add:
+        - trash_id: f8bf8eab4617f12dfdbd16303d8da245  # [Optional] Golden Rule HD
+        - trash_id: a3ac6af01d78e4f21fcb75f601ac96df  # [Unwanted] Unwanted Formats
+'''
+
+
+def recyclarr(keys, e):
+    p = f'{S}/config/recyclarr/recyclarr.yml'
+    if not os.path.exists(p):  # yours once it's made; Recyclarr reads changes within a minute
+        owned(p, RECYCLARR.format(**keys), e)
+        print('recyclarr: TRaSH Guides profiles WEB-1080p for Sonarr and HD Bluray + WEB for Radarr; first sync tonight')
+    else:
+        print('recyclarr: keeping your recyclarr.yml')
 
 
 def jellyfin(user, pw, on, e):
@@ -442,8 +548,17 @@ def logins():
     print(f"Login for every app: {e['ADMIN_USER']} / {e['ADMIN_PASS']}")
     for a in filter(None, on):
         if PORTS[a]:
-            print(f"  {a:12} {'https' if a == 'vaultwarden' else 'http'}://{ip}:{PORTS[a]}")
-    notes = {'immich': 'Immich: make your own account the first time you open it.',
+            print(f"  {a:15} {'https' if a == 'vaultwarden' else 'http'}://{ip}:{PORTS[a]}")
+    notes = {'recyclarr': 'Recyclarr: syncs quality settings every night. To sync now, run: docker exec recyclarr recyclarr sync',
+             'cleanuparr': 'Cleanuparr: make your account the first time you open it. Then add Sonarr (http://sonarr:8989),\n'
+                           '  Radarr (http://radarr:7878) and qBittorrent (http://gluetun:8080, same login as above).\n'
+                           '  To see the keys for Sonarr and Radarr, run: benchbox keys',
+             'audiobookshelf': 'Audiobookshelf: make your account the first time you open it, then add libraries for\n'
+                               '  /data/Audiobooks and /data/Podcasts (the Audiobooks and Podcasts folders in your media folder).',
+             'nextcloud': 'Nextcloud: the first start takes a few minutes. Your files are kept in the Nextcloud folder in your media folder.',
+             'home-assistant': 'Home Assistant: make your account the first time you open it. It finds devices on your network.',
+             'uptime-kuma': 'Uptime Kuma: make your account the first time you open it, then add the apps and sites to watch.',
+             'immich': 'Immich: make your own account the first time you open it.',
              'vaultwarden': "Vaultwarden: make your account on first visit. Your browser warns about the certificate; that's expected at home.",
              'pihole': f'Pi-hole: to block ads on every device, set your router\'s DNS server to {ip}. Its password is the one above.'}
     for a, n in notes.items():
@@ -464,7 +579,7 @@ def backup(why='by hand'):
     os.makedirs(f'{S}/backups', exist_ok=True)
     name = f"{S}/backups/benchbox-{time.strftime('%Y-%m-%d-%H%M%S')}.tar.gz"
     def keep(t):
-        return None if set(t.name.split('/')) & SKIP else t
+        return None if set(t.name.split('/')) & SKIP or t.name.startswith(SKIP_PATHS) else t
     with tarfile.open(name, 'w:gz') as t:
         for n in ('.env', 'compose.override.yml', 'config'):
             if os.path.exists(f'{S}/{n}'):
@@ -596,8 +711,7 @@ def watch():
     while True:
         try:
             u = check()
-            nice = {'pihole': 'Pi-hole', 'qbittorrent': 'qBittorrent', 'sabnzbd': 'SABnzbd'}
-            news = [nice.get(a, a.title()) for a in sorted(u['apps'])] + ([f"BenchBox {u['benchbox']}"] if u['benchbox'] else [])
+            news = [NICE.get(a, a.title()) for a in sorted(u['apps'])] + ([f"BenchBox {u['benchbox']}"] if u['benchbox'] else [])
             if news and news != told:
                 notify('Updates ready for ' + ', '.join(news) + '. Run: benchbox update')
             told = news
@@ -674,17 +788,26 @@ def main(cmd='', app=''):
         wire()
         if app == 'tailscale':
             tailscale()
+        elif PORTS[app]:
+            print(f"{NICE.get(app, app.title())} is on: http://{lanip()}:{PORTS[app]}   (more: benchbox logins)")
+    elif cmd == 'keys':
+        for a, v in {**ARRS, 'prowlarr': ('v1',)}.items():
+            try:
+                k = re.search(r'<ApiKey>(\w+)</ApiKey>', open(f'{S}/config/{a}/config.xml').read()).group(1)
+                print(f'{a:10} {k}')
+            except (OSError, AttributeError):
+                pass
     elif cmd == 'tailscale':
         tailscale()
     elif cmd == 'disable':
         profiles('del', app)
-        dc('rm', '-sf', *([app, 'immich-ml', 'immich-redis', 'immich-db'] if app == 'immich' else [app]))
+        dc('rm', '-sf', app, *SIDECARS.get(app, []))
     elif cmd == 'status':
         dc('ps', '--format', 'table {{.Name}}\t{{.Status}}')
     elif cmd == 'logins':
         logins()
     else:
-        sys.exit('Usage: benchbox install | up | update | upgrade | check | backup | restore [name] | wire | status | logins\n'
+        sys.exit('Usage: benchbox install | up | update | upgrade | check | backup | restore [name] | wire | status | logins | keys\n'
                  '       | enable <app> | disable <app> | notify <ntfy url> | tailscale | uninstall')
 
 

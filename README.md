@@ -12,7 +12,15 @@ Needs a Linux machine. Docker is installed if it's missing. Setup asks for a med
 
 - **Always:** Gluetun (VPN), qBittorrent (the only app behind the VPN), Prowlarr, Byparr, Sonarr, Radarr.
 - **Optional media apps (on unless you say no):** Jellyfin, SABnzbd, Lidarr, Bazarr, Seerr.
+- **Optional helpers for Sonarr and Radarr (on unless you say no):**
+  - **Unpackerr:** unzips downloads that come packed in .rar files, so Sonarr, Radarr and Lidarr can import them. BenchBox gives it their keys. It has no page of its own.
+  - **Recyclarr** (port 7982): sets Sonarr and Radarr's quality settings from the TRaSH Guides (WEB-1080p for shows, HD Bluray + WEB for movies) and keeps them current every night. Its page signs in with your BenchBox login. Its settings are in `/opt/benchbox/config/recyclarr/recyclarr.yml`, which BenchBox makes once and then leaves to you.
+  - **Cleanuparr** (port 11011): clears stuck, slow and fake downloads. Make your account the first time you open it, then add Sonarr (`http://sonarr:8989`), Radarr (`http://radarr:7878`) and qBittorrent (`http://gluetun:8080`). `benchbox keys` shows the keys it asks for.
 - **Optional home apps (off unless you say yes):**
+  - **Audiobookshelf** (port 13378): audiobooks and podcasts, with its own phone apps. Make your account the first time you open it, then add libraries for `/data/Audiobooks` and `/data/Podcasts`, the Audiobooks and Podcasts folders in your media folder.
+  - **Nextcloud** (port 8090): your own cloud for files, calendars and contacts. It signs in with your BenchBox login and keeps your files in a Nextcloud folder inside your media folder. The first start takes a few minutes.
+  - **Home Assistant** (port 8123): runs your smart home devices from one page. It uses the server's own network so it can find devices. Make your account the first time you open it.
+  - **Uptime Kuma** (port 3001): watches your apps and websites and tells you when one goes down. Make your account the first time you open it.
   - **Immich** (port 2283): backs up phone photos and videos, like Google Photos. Make your own account the first time you open it. It needs about 4 GB of memory. It keeps its photos in an Immich folder inside your media folder.
   - **Vaultwarden** (port 8443): a password vault that works with the Bitwarden apps. It runs on https with a certificate BenchBox makes itself, so browsers show a warning the first time; that's expected. The Bitwarden phone apps and browser extensions only connect once the server has a certificate they trust, for example through a reverse proxy with a real domain. The web vault works without one.
   - **Tailscale:** opens your apps away from home. Make a free Tailscale account, put the Tailscale app on your phone, and sign in to the same account. Then open `http://benchbox:8096` for Jellyfin, or `http://benchbox:8888` for the dashboard, from anywhere. Setup asks for an auth key (Tailscale admin page, Settings, Keys), or press Enter and BenchBox prints a sign-in link. `benchbox tailscale` shows the link or the address any time. If Tailscale is already installed on the server, BenchBox uses that and skips its own.
@@ -46,7 +54,10 @@ The containers carry Arcane icon labels, and the dashboard has a health check, s
 - Prowlarr synced to Sonarr, Radarr and Lidarr, with Byparr as the Cloudflare solver for indexers tagged `byparr`.
 - Jellyfin set up with Movies, Shows and Music libraries.
 
-Left for you: indexers in Prowlarr, your Usenet server in SABnzbd, and first-time setup in Bazarr and Seerr.
+- Unpackerr given the keys for Sonarr, Radarr and Lidarr, and Recyclarr given the keys for Sonarr and Radarr.
+- Nextcloud set up with your login, its own database and your server's address.
+
+Left for you: indexers in Prowlarr, your Usenet server in SABnzbd, and first-time setup in Bazarr, Seerr, Cleanuparr, Audiobookshelf, Home Assistant and Uptime Kuma.
 
 ## Watch away from home (Tailscale)
 
@@ -86,9 +97,10 @@ It asks you to type yes, then removes every BenchBox app and image. It asks whet
 
 ## Commands
 
-    benchbox install | up | update | upgrade | wire | status | logins
+    benchbox install | up | update | upgrade | wire | status | logins | keys
     benchbox backup | restore | check | notify <url|off> | tailscale
-    benchbox enable <app>     # jellyfin, sabnzbd, lidarr, bazarr, seerr, immich, vaultwarden, pihole, tailscale
+    benchbox enable <app>     # jellyfin, sabnzbd, lidarr, bazarr, seerr, unpackerr, recyclarr, cleanuparr,
+                              # audiobookshelf, immich, vaultwarden, pihole, nextcloud, home-assistant, uptime-kuma, tailscale
     benchbox disable <app>
     sudo benchbox uninstall
 

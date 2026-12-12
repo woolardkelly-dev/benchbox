@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.0 (2026-12-12)
+
+Seven new apps you can add. Each is a setup question, and each can be turned on later with `benchbox enable <app>`.
+
+- **Unpackerr:** unzips downloads that come packed in .rar files, so Sonarr, Radarr and Lidarr can import them. Wired automatically.
+- **Recyclarr:** sets Sonarr and Radarr's quality settings from the TRaSH Guides and keeps them current every night. Wired automatically. Page on port 7982.
+- **Cleanuparr:** clears stuck, slow and fake downloads. Page on port 11011; you add Sonarr, Radarr and qBittorrent there once.
+- **Audiobookshelf:** audiobooks and podcasts, with phone apps. Page on port 13378.
+- **Nextcloud:** your own cloud for files, calendars and contacts, signed in with your BenchBox login. Page on port 8090.
+- **Home Assistant:** runs your smart home devices. Page on port 8123.
+- **Uptime Kuma:** tells you when an app or website goes down. Page on port 3001.
+
+Also new: `benchbox keys` shows the keys for Sonarr, Radarr, Lidarr and Prowlarr, and the dashboard has a box for each new app.
+
+Update with `benchbox upgrade`. Already installed? Turn on the new apps with, for example, `benchbox enable unpackerr`.
+On Windows, the new apps open on the PC itself and through Tailscale. Opening them from other devices in the house comes with the next Windows setup.
+
 ## 1.1.1 (2026-12-12)
 
 - The dashboard shows when your settings were last backed up, and how many backups are kept. It turns yellow if there are none yet, or if the newest is more than 30 days old.

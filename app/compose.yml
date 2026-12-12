@@ -181,6 +181,64 @@ services:
     ports:
       - 6767:6767
 
+  # ----- Helpers for Sonarr and Radarr -----
+  # Unzips downloads that come packed in .rar files. benchbox writes its Sonarr, Radarr and Lidarr keys to the env file.
+  unpackerr:
+    profiles: [unpackerr]
+    image: golift/unpackerr:latest
+    container_name: unpackerr
+    labels:
+      com.getarcaneapp.arcane.icon: unpackerr
+    restart: unless-stopped
+    user: ${PUID}:${PGID}
+    env_file:
+      - path: ./config/unpackerr/unpackerr.env
+        required: false
+    environment:
+      TZ: ${TZ}
+      UN_WEBSERVER_LISTEN_ADDR: 0.0.0.0:5656   # only inside BenchBox, so the dashboard can tell it's running
+    volumes:
+      - ${DATA}:/data
+
+  # Quality settings from the TRaSH Guides, synced to Sonarr and Radarr every night. benchbox writes recyclarr.yml.
+  recyclarr:
+    profiles: [recyclarr]
+    image: ghcr.io/recyclarr/recyclarr:9   # 9 gets fixes and features, but no breaking changes
+    container_name: recyclarr
+    labels:
+      com.getarcaneapp.arcane.icon: recyclarr
+    restart: unless-stopped
+    user: ${PUID}:${PGID}
+    environment:
+      TZ: ${TZ}
+      RECYCLARR_API_KEY: ${RECYCLARR_KEY:-}
+      RECYCLARR_AUTH_USERNAME: ${ADMIN_USER}
+      RECYCLARR_AUTH_PASSWORD: ${ADMIN_PASS}
+    volumes:
+      - ./config/recyclarr:/config
+    ports:
+      - 7982:7982
+
+  # Clears stuck, slow and fake downloads. Set up in its own page: see benchbox logins.
+  cleanuparr:
+    profiles: [cleanuparr]
+    image: ghcr.io/cleanuparr/cleanuparr:latest
+    container_name: cleanuparr
+    labels:
+      com.getarcaneapp.arcane.icon: cleanuparr
+    restart: unless-stopped
+    environment:
+      PORT: 11011
+      PUID: ${PUID}
+      PGID: ${PGID}
+      UMASK: '022'
+      TZ: ${TZ}
+    volumes:
+      - ./config/cleanuparr:/config
+      - ${DATA}:/data
+    ports:
+      - 11011:11011
+
   seerr:
     profiles: [seerr]
     image: ghcr.io/seerr-team/seerr:latest
@@ -208,6 +266,23 @@ services:
       - ${DATA}:/data
     ports:
       - 8096:8096
+
+  audiobookshelf:
+    profiles: [audiobookshelf]
+    image: ghcr.io/advplyr/audiobookshelf:latest
+    container_name: audiobookshelf
+    labels:
+      com.getarcaneapp.arcane.icon: audiobookshelf
+    restart: unless-stopped
+    user: ${PUID}:${PGID}
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ./config/audiobookshelf/config:/config
+      - ./config/audiobookshelf/metadata:/metadata
+      - ${DATA}:/data   # your books go in Audiobooks and Podcasts inside your media folder
+    ports:
+      - 13378:80
 
   # ----- Home apps -----
   immich:
@@ -299,6 +374,72 @@ services:
       - ${LAN_IP:-0.0.0.0}:53:53/tcp
       - ${LAN_IP:-0.0.0.0}:53:53/udp
       - 8053:80
+
+  # Your own cloud for files, calendars and contacts. Your files live in Nextcloud inside your media folder.
+  nextcloud:
+    profiles: [nextcloud]
+    image: nextcloud:stable
+    container_name: nextcloud
+    labels:
+      com.getarcaneapp.arcane.icon: nextcloud
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      POSTGRES_HOST: nextcloud-db
+      POSTGRES_DB: nextcloud
+      POSTGRES_USER: nextcloud
+      POSTGRES_PASSWORD: ${NC_DB_PASS:-}
+      NEXTCLOUD_ADMIN_USER: ${ADMIN_USER}
+      NEXTCLOUD_ADMIN_PASSWORD: ${ADMIN_PASS}
+      NEXTCLOUD_TRUSTED_DOMAINS: ${NC_DOMAINS:-localhost}
+    volumes:
+      - ./config/nextcloud/html:/var/www/html         # Nextcloud's own program files; left out of backups
+      - ./config/nextcloud/config:/var/www/html/config
+      - ./config/nextcloud/apps:/var/www/html/custom_apps
+      - ${DATA}/Nextcloud:/var/www/html/data
+    ports:
+      - 8090:80
+    depends_on: [nextcloud-db]
+
+  nextcloud-db:
+    profiles: [nextcloud]
+    image: postgres:17-alpine
+    container_name: nextcloud-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nextcloud
+      POSTGRES_USER: nextcloud
+      POSTGRES_PASSWORD: ${NC_DB_PASS:-}
+    volumes:
+      - ./config/nextcloud/db:/var/lib/postgresql/data
+
+  # Runs on the server's own network, so it can find the smart devices in your house.
+  home-assistant:
+    profiles: [home-assistant]
+    image: ghcr.io/home-assistant/home-assistant:stable
+    container_name: home-assistant
+    labels:
+      com.getarcaneapp.arcane.icon: home-assistant
+    restart: unless-stopped
+    network_mode: host   # its page is on port 8123
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ./config/home-assistant:/config
+
+  uptime-kuma:
+    profiles: [uptime-kuma]
+    image: louislam/uptime-kuma:2
+    container_name: uptime-kuma
+    labels:
+      com.getarcaneapp.arcane.icon: uptime-kuma
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ./config/uptime-kuma:/app/data
+    ports:
+      - 3001:3001
 
   # Reach your apps away from home: any phone or computer signed in to your Tailscale opens them by the name benchbox.
   # It shares the server's network so every app's port works over Tailscale, and it changes nothing else on the server.

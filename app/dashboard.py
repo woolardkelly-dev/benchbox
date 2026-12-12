@@ -8,17 +8,24 @@ S = '/opt/benchbox'
 # id, name, profile (None = always installed), address inside the stack, port on the server, what it does, group
 APPS = [('jellyfin', 'Jellyfin', 'jellyfin', 'jellyfin:8096', 8096, 'Watch movies, shows and music', 'Watch'),
         ('seerr', 'Seerr', 'seerr', 'seerr:5055', 5055, 'Request movies and shows', 'Watch'),
+        ('audiobookshelf', 'Audiobookshelf', 'audiobookshelf', 'audiobookshelf:80', 13378, 'Audiobooks and podcasts', 'Watch'),
         ('sonarr', 'Sonarr', None, 'sonarr:8989', 8989, 'TV shows', 'Find'),
         ('radarr', 'Radarr', None, 'radarr:7878', 7878, 'Movies', 'Find'),
         ('lidarr', 'Lidarr', 'lidarr', 'lidarr:8686', 8686, 'Music', 'Find'),
         ('bazarr', 'Bazarr', 'bazarr', 'bazarr:6767', 6767, 'Subtitles', 'Find'),
         ('prowlarr', 'Prowlarr', None, 'prowlarr:9696', 9696, 'Search sources', 'Find'),
+        ('recyclarr', 'Recyclarr', 'recyclarr', 'recyclarr:7982', 7982, 'Quality settings from the TRaSH Guides', 'Find'),
         ('qbittorrent', 'qBittorrent', None, 'gluetun:8080', 8080, 'Torrents, through the VPN', 'Download'),
         ('sabnzbd', 'SABnzbd', 'sabnzbd', 'sabnzbd:8080', 8085, 'Usenet downloads', 'Download'),
         ('byparr', 'Byparr', None, 'byparr:8191', 8191, 'Gets past Cloudflare checks', 'Download'),
+        ('unpackerr', 'Unpackerr', 'unpackerr', 'unpackerr:5656', None, 'Unzips packed downloads', 'Download'),
+        ('cleanuparr', 'Cleanuparr', 'cleanuparr', 'cleanuparr:11011', 11011, 'Clears stuck and fake downloads', 'Download'),
         ('immich', 'Immich', 'immich', 'immich:2283', 2283, 'Photo backup from your phones', 'Home'),
         ('vaultwarden', 'Vaultwarden', 'vaultwarden', 'https://vaultwarden:80', 8443, 'Your password manager', 'Home'),
         ('pihole', 'Pi-hole', 'pihole', 'pihole:80', 8053, 'Blocks ads on your network', 'Home'),
+        ('nextcloud', 'Nextcloud', 'nextcloud', 'nextcloud:80', 8090, 'Your files, calendars and contacts', 'Home'),
+        ('home-assistant', 'Home Assistant', 'home-assistant', 'LAN:8123', 8123, 'Your smart home', 'Home'),
+        ('uptime-kuma', 'Uptime Kuma', 'uptime-kuma', 'uptime-kuma:3001', 3001, 'Tells you when a site goes down', 'Home'),
         ('tailscale', 'Tailscale', 'tailscale', None, None, 'Opens your apps away from home', 'Home')]
 SELF = ssl.create_default_context()
 SELF.check_hostname, SELF.verify_mode = False, ssl.CERT_NONE  # Vaultwarden's own certificate, made by benchbox
@@ -288,7 +295,8 @@ def status():
     on = set(e.get('COMPOSE_PROFILES', '').split(',')) | {a[0] for a in APPS if a[2] is None}
     live = [a for a in APPS if a[0] in on and a[3]]
     with ThreadPoolExecutor(2 * len(APPS) + 6) as ex:
-        ups = dict(zip([a[0] for a in live], ex.map(up, [a[3] for a in live])))
+        lan = e.get('LAN_IP', '127.0.0.1')  # Home Assistant shares the server's network, so it's at the server's address
+        ups = dict(zip([a[0] for a in live], ex.map(up, [a[3].replace('LAN:', lan + ':', 1) for a in live])))
         st = {a[0]: ex.submit(stats, a[0], e) for a in live}
         v, t, g = ex.submit(vpn, e), ex.submit(torrents, e), ex.submit(up, 'gluetun:8000')
         u = ex.submit(usenet, e) if 'sabnzbd' in on else None

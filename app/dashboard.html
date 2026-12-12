@@ -250,8 +250,8 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
   const size = b => { const u = ['B','KB','MB','GB','TB']; let i = 0; b = +b || 0; while (b >= 1000 && i < 4) { b /= 1000; i++; } return (b < 10 && i ? b.toFixed(1) : Math.round(b)) + ' ' + u[i]; };
   const speed = b => size(b) + '/s';
   const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
-  const group = id => ['jellyfin', 'seerr'].includes(id) ? 'Watch' : ['gluetun', 'qbittorrent', 'sabnzbd', 'byparr'].includes(id) ? 'Download'
-    : ['immich', 'vaultwarden', 'pihole', 'tailscale'].includes(id) ? 'Home' : 'Find';
+  const group = id => ['jellyfin', 'seerr', 'audiobookshelf'].includes(id) ? 'Watch' : ['gluetun', 'qbittorrent', 'sabnzbd', 'byparr', 'unpackerr', 'cleanuparr'].includes(id) ? 'Download'
+    : ['immich', 'vaultwarden', 'pihole', 'nextcloud', 'home-assistant', 'uptime-kuma', 'tailscale'].includes(id) ? 'Home' : 'Find';
 
   const pt = (a, r) => [60 + r * Math.cos(a), 60 + r * Math.sin(a)].map(n => n.toFixed(1)).join(' ');
   const arc = (from, to, r) => `M${pt(from, r)} A${r} ${r} 0 ${to - from > Math.PI ? 1 : 0} 1 ${pt(to, r)}`;
@@ -282,17 +282,24 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
       ['gluetun', 'Gluetun', null, 'The VPN your downloads go through', [['Server', 'Toronto', 'text'], ['Port', 51413, 'text']], 'Connected'],
       ['jellyfin', 'Jellyfin', 8096, 'Watch movies, shows and music', [['Movies', 312, 'num'], ['Shows', 48, 'num'], ['Albums', 96, 'num']]],
       ['seerr', 'Seerr', 5055, 'Request movies and shows', [['Pending', 2, 'warn'], ['Requests', 57, 'num']]],
+      ['audiobookshelf', 'Audiobookshelf', 13378, 'Audiobooks and podcasts', []],
       ['sonarr', 'Sonarr', 8989, 'TV shows', [['Shows', 48, 'num'], ['Missing', 3, 'warn'], ['Queued', 1, 'num']]],
       ['radarr', 'Radarr', 7878, 'Movies', [['Movies', 312, 'num'], ['Missing', 0, 'warn'], ['Queued', 1, 'num']]],
       ['lidarr', 'Lidarr', 8686, 'Music', [['Artists', 41, 'num'], ['Missing', 5, 'warn'], ['Queued', 0, 'num']]],
       ['bazarr', 'Bazarr', 6767, 'Subtitles', [['Episode subs', 4, 'warn'], ['Movie subs', 0, 'warn']]],
       ['prowlarr', 'Prowlarr', 9696, 'Search sources', [['Indexers', 6, 'num'], ['Failing', 0, 'bad']]],
+      ['recyclarr', 'Recyclarr', 7982, 'Quality settings from the TRaSH Guides', []],
       ['qbittorrent', 'qBittorrent', 8080, 'Torrents, through the VPN', [['Down', 4.2e6, 'speed'], ['Active', 2, 'num']]],
       ['sabnzbd', 'SABnzbd', 8085, 'Usenet downloads', [['Down', 21.5e6, 'speed'], ['Queue', 1, 'num']]],
       ['byparr', 'Byparr', 8191, 'Gets past Cloudflare checks', []],
+      ['unpackerr', 'Unpackerr', null, 'Unzips packed downloads', []],
+      ['cleanuparr', 'Cleanuparr', 11011, 'Clears stuck and fake downloads', []],
       ['immich', 'Immich', 2283, 'Photo backup from your phones', []],
       ['vaultwarden', 'Vaultwarden', 8443, 'Your password manager', []],
       ['pihole', 'Pi-hole', 8053, 'Blocks ads on your network', [['Blocked today', 4182, 'num'], ['Of all', '23%', 'text']]],
+      ['nextcloud', 'Nextcloud', 8090, 'Your files, calendars and contacts', []],
+      ['home-assistant', 'Home Assistant', 8123, 'Your smart home', []],
+      ['uptime-kuma', 'Uptime Kuma', 3001, 'Tells you when a site goes down', []],
       ['tailscale', 'Tailscale', null, 'Opens your apps away from home', [['From', 'Anywhere', 'text']], 'Connected']
     ].map(([id, name, port, about, stats, state]) => ({id, name, port, about, stats, state, on: true, up: true, group: group(id)})),
     updates: {apps: ['sonarr', 'radarr'], benchbox: ''},
