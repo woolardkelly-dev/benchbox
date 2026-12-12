@@ -4,7 +4,7 @@
 
 - The dashboard shows when your settings were last backed up, and how many backups are kept. It turns yellow if there are none yet, or if the newest is more than 30 days old.
 
-Update with `sudo benchbox upgrade`.
+Update with `benchbox upgrade`.
 
 ## 1.1.0 (2026-12-12)
 
