@@ -2,3 +2,4 @@
 benchbox.tar.gz
 windows/BenchBoxSetup.exe
 windows/*.exe
+__pycache__/
