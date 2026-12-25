@@ -2,8 +2,9 @@
 """BenchBox: installs and wires the arr stack, SparkBox-style.
 Runs inside the benchbox container and drives the host's Docker through its socket.
 The stack lives in /opt/benchbox: compose.yml (replaced on upgrade), .env, config/, compose.override.yml (yours)."""
-import base64, getpass, glob, hashlib, json, os, re, secrets, shlex, shutil, socket, subprocess, sys, tarfile, time
-import urllib.error, urllib.parse, urllib.request
+import base64, getpass, glob, hashlib, io, json, os, re, secrets, shlex, shutil, socket, subprocess, sys, tarfile, time
+import threading, urllib.error, urllib.parse, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 S = '/opt/benchbox'
 URL = os.environ.get('BENCHBOX_URL') or 'https://kellysworkbench.com/benchbox'
@@ -18,6 +19,8 @@ OPTIONAL = {'jellyfin': ('plays your movies and shows on TV and phone', 'y'),
             'recyclarr': ('picks good quality settings for Sonarr and Radarr, from the TRaSH Guides', 'y'),
             'cleanuparr': ('clears stuck and fake downloads; you finish its setup in its own page', 'y'),
             'audiobookshelf': ('audiobooks and podcasts, with phone apps', 'n'),
+            'navidrome': ('plays your music on your phone and in the browser, like your own Spotify', 'n'),
+            'kavita': ('reads your ebooks, comics and manga in the browser', 'n'),
             'immich': ('backs up phone photos, like Google Photos; needs 4 GB of memory', 'n'),
             'vaultwarden': ('your own password manager, works with the Bitwarden apps', 'n'),
             'pihole': ('blocks ads for every device in your house', 'n'),
@@ -28,6 +31,7 @@ OPTIONAL = {'jellyfin': ('plays your movies and shows on TV and phone', 'y'),
 PORTS = {'dashboard': 8888, 'prowlarr': 9696, 'sonarr': 8989, 'radarr': 7878, 'qbittorrent': 8080, 'byparr': 8191,
          'jellyfin': 8096, 'sabnzbd': 8085, 'lidarr': 8686, 'bazarr': 6767, 'seerr': 5055,
          'unpackerr': None, 'recyclarr': 7982, 'cleanuparr': 11011, 'audiobookshelf': 13378,
+         'navidrome': 4533, 'kavita': 5000,
          'immich': 2283, 'vaultwarden': 8443, 'pihole': 8053, 'nextcloud': 8090, 'home-assistant': 8123,
          'uptime-kuma': 3001, 'tailscale': None}
 NICE = {'pihole': 'Pi-hole', 'qbittorrent': 'qBittorrent', 'sabnzbd': 'SABnzbd', 'home-assistant': 'Home Assistant',
@@ -35,7 +39,8 @@ NICE = {'pihole': 'Pi-hole', 'qbittorrent': 'qBittorrent', 'sabnzbd': 'SABnzbd',
 SIDECARS = {'immich': ['immich-ml', 'immich-redis', 'immich-db'], 'nextcloud': ['nextcloud-db']}
 KEEP = 5  # backups kept in /opt/benchbox/backups
 SKIP = {'cache', 'logs', 'Logs', 'MediaCover', 'model-cache', 'transcodes', 'resources'}  # rebuilt by the apps, left out of backups
-SKIP_PATHS = ('config/nextcloud/html',)  # Nextcloud's program files, put back from its image on start
+SKIP_PATHS = ('config/nextcloud/html',  # Nextcloud's program files, put back from its image on start
+              'config/kavita/temp', 'config/kavita/cache-long', 'config/kavita/backups')  # Kavita's scratch files and its own copies
 PF = {'private internet access', 'protonvpn'}  # Gluetun can forward a port with these
 # app: (api version, media folder, SABnzbd category field, SABnzbd category)
 ARRS = {'sonarr': ('v3', 'TV_DIR', 'tvCategory', 'tv'),
@@ -271,6 +276,8 @@ def prepare(e):
     on = set(e.get('COMPOSE_PROFILES', '').split(','))
     if not e.get('GLUETUN_KEY'):  # the dashboard's key for reading the VPN status
         e['GLUETUN_KEY'] = secrets.token_urlsafe(18)
+    if not e.get('RUNNER_KEY'):  # the dashboard's key for asking benchbox-updates to run a button's job
+        e['RUNNER_KEY'] = secrets.token_urlsafe(24)
     if 'immich' in on and not e.get('IMMICH_DB_PASS'):
         e['IMMICH_DB_PASS'] = secrets.token_hex(16)
     if 'nextcloud' in on and not e.get('NC_DB_PASS'):
@@ -293,6 +300,7 @@ def prepare(e):
     u, g = e['PUID'], e['PGID']
     dirs = [e.get(k, v[0]) for k, v in FOLDERS.items()] + ['downloads/torrents', 'downloads/usenet'] + (['Immich'] if 'immich' in on else [])
     dirs += ['Audiobooks', 'Podcasts'] if 'audiobookshelf' in on else []
+    dirs += ['Books', 'Comics'] if 'kavita' in on else []
     # makes only what's missing; folders you already have are left exactly as they are
     mk = ' ; '.join(f'[ -d {q} ] || {{ mkdir -p {q} && chown {u}:{g} {q}; }}' for q in (shlex.quote('/d/' + d) for d in dirs))
     if 'nextcloud' in on:  # Nextcloud runs as www-data (33) and wants its files folder kept to itself
@@ -302,7 +310,8 @@ def prepare(e):
     os.chown(f'{S}/config/seerr', 1000, 1000)  # Seerr runs as uid 1000
     # apps that run as you need their folders made by you; Docker would make them as root
     mine = {'recyclarr': ['recyclarr'], 'unpackerr': ['unpackerr'],
-            'audiobookshelf': ['audiobookshelf', 'audiobookshelf/config', 'audiobookshelf/metadata']}
+            'audiobookshelf': ['audiobookshelf', 'audiobookshelf/config', 'audiobookshelf/metadata'],
+            'navidrome': ['navidrome']}
     for d in (d for a, l in mine.items() if a in on for d in l):
         if not os.path.exists(f'{S}/config/{d}'):
             os.makedirs(f'{S}/config/{d}')
@@ -423,6 +432,10 @@ def wire():
 
     if 'jellyfin' in on:
         jellyfin(user, pw, on, e)
+    if 'navidrome' in on:
+        navidrome(user, pw, e)
+    if 'kavita' in on:
+        kavita(user, pw)
 
     base = 'http://localhost:9696/api/v1'
     key = apikey('prowlarr', 'config.xml', r'<ApiKey>(\w+)</ApiKey>', base + '/system/status?apikey={key}')
@@ -539,6 +552,51 @@ def jellyfin(user, pw, on, e):
     print('jellyfin: login and libraries set' + (', scanning your folders' if added else ''))
 
 
+def first(what, fn):
+    """One-time setup that's skipped if you already did it yourself, so it never stops the rest."""
+    try:
+        return fn()
+    except (SystemExit, OSError, ValueError, KeyError):
+        print(what)
+
+
+def navidrome(user, pw, e):
+    n = 'http://localhost:4533'
+    until(lambda: urllib.request.urlopen(f'{n}/ping', timeout=5), 'navidrome')
+    try:  # signs in if the account is already there
+        api(f'{n}/auth/login', None, 'POST', {'username': user, 'password': pw})
+        made = False
+    except SystemExit:  # a new Navidrome has no accounts; the first one made becomes its admin
+        made = first('navidrome: already has its own admin, left as it is',
+                     lambda: api(f'{n}/auth/createAdmin', None, 'POST', {'username': user, 'password': pw}))
+    print(f"navidrome: {'login set, ' if made else ''}playing {e['DATA']}/{e.get('MUSIC_DIR', 'Music')}; checks for new music every hour")
+
+
+KAVITA = [('Books', 2, [3, 2], 2), ('Comics', 1, [1], 4)]  # name, kind (2 book, 1 comic), file types (3 pdf, 2 epub, 1 archive), metadata source
+
+
+def kavita(user, pw):
+    k = 'http://localhost:5000/api'
+    until(lambda: urllib.request.urlopen(f'{k}/health', timeout=5), 'kavita')
+    if not api(f'{k}/admin/exists'):  # a new Kavita has no accounts; the first one made becomes its admin
+        first('kavita: make your account the first time you open it',
+              lambda: api(f'{k}/account/register', None, 'POST', {'username': user, 'password': pw, 'email': ''}))
+    tok = first('kavita: signs in with its own account, so add Books and Comics libraries in its page',
+                lambda: api(f'{k}/account/login', None, 'POST', {'username': user, 'password': pw})['token'])
+    if not tok:
+        return
+    h = {'Authorization': f'Bearer {tok}'}
+    have = {x['name'] for x in api(f'{k}/library/libraries', headers=h)}
+    for name, kind, files, meta in KAVITA:
+        if name not in have:
+            first(f'kavita: add the {name} library in its own page',
+                  lambda: api(f'{k}/library/create', None, 'POST', dict(
+                      name=name, type=kind, folders=[f'/data/{name}'], fileGroupTypes=files, excludePatterns=[],
+                      metadataProvider=meta, includeInDashboard=True, includeInRecommended=True, includeInSearch=True,
+                      enableMetadata=True), h))
+    print('kavita: login set, Books and Comics libraries')
+
+
 # ---------- commands ----------
 def logins():
     e = load()
@@ -558,6 +616,11 @@ def logins():
              'nextcloud': 'Nextcloud: the first start takes a few minutes. Your files are kept in the Nextcloud folder in your media folder.',
              'home-assistant': 'Home Assistant: make your account the first time you open it. It finds devices on your network.',
              'uptime-kuma': 'Uptime Kuma: make your account the first time you open it, then add the apps and sites to watch.',
+             'navidrome': 'Navidrome: signs in with the login above and plays the Music folder. Phone apps that work with\n'
+                          '  Subsonic or Navidrome connect with the same address and login.',
+             'kavita': 'Kavita: signs in with the login above. Put ebooks (epub, pdf) in the Books folder and comics\n'
+                       '  (cbz, cbr) in the Comics folder in your media folder, each series in a folder of its own,\n'
+                       '  like Books/Dune or Comics/Saga. Kavita finds new ones by itself.',
              'immich': 'Immich: make your own account the first time you open it.',
              'vaultwarden': "Vaultwarden: make your account on first visit. Your browser warns about the certificate; that's expected at home.",
              'pihole': f'Pi-hole: to block ads on every device, set your router\'s DNS server to {ip}. Its password is the one above.'}
@@ -603,7 +666,8 @@ def restore(name=''):
     f = next((h for h in have if name in h), None)
     if not f:
         sys.exit(f'No backup called {name}')
-    if ask(f'This puts every app back to its settings from {os.path.basename(f)[9:-7]}. Type yes to go on') != 'yes':
+    if os.environ.get('BENCHBOX_SURE') != '1' and \
+            ask(f'This puts every app back to its settings from {os.path.basename(f)[9:-7]}. Type yes to go on') != 'yes':
         sys.exit('Nothing changed.')
     dc('stop')
     for n in ('.env', 'compose.override.yml', 'config'):
@@ -707,6 +771,7 @@ def notify(text):
 def watch():
     hours = float(os.environ.get('CHECK_HOURS', '6'))
     told = None
+    threading.Thread(target=ThreadingHTTPServer(('', 8899), Runner).serve_forever, daemon=True).start()
     time.sleep(120)  # let the apps start first
     while True:
         try:
@@ -718,6 +783,79 @@ def watch():
         except Exception as x:  # keep watching even if one check fails
             print(f'update check failed: {x}', flush=True)
         time.sleep(hours * 3600)
+
+
+def selfupgrade():
+    """What "benchbox upgrade" does, from the dashboard's Upgrade button: the newest BenchBox from the site, settings kept."""
+    try:
+        latest = urllib.request.urlopen(f'{URL}/VERSION', timeout=20).read().decode().strip()
+    except OSError:
+        sys.exit("Can't reach kellysworkbench.com to look for a new BenchBox. Try again later.")
+    if latest == VERSION:
+        print(f'You already have the newest BenchBox ({VERSION}).')
+        return
+    print(f'Getting BenchBox {latest}. You have {VERSION}.', flush=True)
+    data = urllib.request.urlopen(f'{URL}/benchbox.tar.gz', timeout=300).read()
+    with tarfile.open(fileobj=io.BytesIO(data)) as t:
+        t.extractall(f'{S}/app', filter='data')
+    if subprocess.run(['docker', 'build', '-q', '-t', 'benchbox', f'{S}/app'], stdout=subprocess.DEVNULL).returncode:
+        sys.exit('Building the new BenchBox failed. Nothing else changed.')
+    print('Starting your apps with the new BenchBox...', flush=True)
+    # the new version starts the apps itself, so its own compose.yml is used
+    r = subprocess.run(['docker', 'run', '--rm', '--network', 'host', '-v', '/var/run/docker.sock:/var/run/docker.sock',
+                        '-v', f'{S}:{S}', '-e', f"TZ={os.environ.get('TZ', 'UTC')}", '-e', f'BENCHBOX_URL={URL}', 'benchbox', 'up'])
+    if r.returncode:
+        sys.exit('The new BenchBox is installed, but starting the apps failed. On your server, run: benchbox up')
+    print(f'BenchBox {latest} is installed.')
+
+
+# ---------- the dashboard's buttons ----------
+# The dashboard has no Docker access of its own. When someone presses a button and gives the BenchBox password,
+# it asks benchbox-updates (here) to run that job in a container of its own, so the job keeps going while
+# "update" or "restore" restarts the dashboard and this container.
+JOBS = {'update': ['update'], 'upgrade': ['selfupgrade'], 'backup': ['backup'], 'restore': ['restore'], 'status': ['status']}
+
+
+def job(action, name=''):
+    if action not in JOBS:
+        return 400, 'Unknown job'
+    if action == 'restore' and not re.fullmatch(r'\d{4}-\d\d-\d\d-\d{6}', name):
+        return 400, 'Pick a backup'
+    r = subprocess.run(['docker', 'inspect', '-f', '{{.State.Running}}', 'benchbox-job'], capture_output=True, text=True)
+    if r.stdout.strip() == 'true':
+        return 409, 'Another job is still running'
+    subprocess.run(['docker', 'rm', '-f', 'benchbox-job'], capture_output=True)
+    os.makedirs(f'{S}/jobs', exist_ok=True)
+    for n in ('job.log', 'job.exit'):
+        if os.path.exists(f'{S}/jobs/{n}'):
+            os.remove(f'{S}/jobs/{n}')
+    with open(f'{S}/jobs/job.json', 'w') as f:
+        json.dump({'action': action, 'name': name, 'started': int(time.time())}, f)
+    args = ' '.join(shlex.quote(a) for a in JOBS[action] + ([name] if name else []))
+    sh = f'python3 -u /app/benchbox.py {args} > {S}/jobs/job.log 2>&1; echo $? > {S}/jobs/job.exit'
+    r = subprocess.run(['docker', 'run', '-d', '--rm', '--name', 'benchbox-job', '--network', 'host',
+                        '-v', '/var/run/docker.sock:/var/run/docker.sock', '-v', f'{S}:{S}',
+                        '-e', f"TZ={os.environ.get('TZ', 'UTC')}", '-e', f'BENCHBOX_URL={URL}', '-e', 'BENCHBOX_SURE=1',
+                        '--entrypoint', 'sh', 'benchbox', '-c', sh], capture_output=True, text=True)
+    return (200, 'Started') if r.returncode == 0 else (500, r.stderr.strip()[:300] or 'Could not start the job')
+
+
+class Runner(BaseHTTPRequestHandler):  # only reachable inside BenchBox's own network, and only with the key
+    def do_POST(self):
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
+            key = load().get('RUNNER_KEY', '')
+            code, text = (job(str(body.get('action', '')), str(body.get('name', '')))
+                          if key and secrets.compare_digest(self.headers.get('X-Key', ''), key) else (403, 'Wrong key'))
+        except (ValueError, OSError) as x:
+            code, text = 500, str(x)[:300]
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json')
+        self.end_headers()
+        self.wfile.write(json.dumps({'message': text}).encode())
+
+    def log_message(self, *a):
+        pass
 
 
 def profiles(op, app):
@@ -764,6 +902,8 @@ def main(cmd='', app=''):
         print('Updates ready for: ' + ', '.join(u['apps']) if u['apps'] else 'All apps are up to date.')
         if u['benchbox']:
             print(f"BenchBox {u['benchbox']} is out (you have {VERSION}). Get it with: benchbox upgrade")
+    elif cmd == 'selfupgrade':
+        selfupgrade()
     elif cmd == 'watch':
         watch()
     elif cmd == 'notify':

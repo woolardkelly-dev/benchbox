@@ -96,6 +96,31 @@ dd .sub{display:block;font:13px Inter,sans-serif;color:var(--faint);margin-top:2
 .ep em{font:13px var(--mono);font-style:normal;color:var(--faint);letter-spacing:.04em;text-align:right}
 .ep em.have{color:var(--ok)}
 @keyframes pulse{50%{opacity:.35}}
+
+/* buttons that run benchbox commands */
+.manage{margin-top:30px}
+button.box{font:inherit;color:inherit;text-align:left;cursor:pointer;width:100%;align-items:stretch}
+#manage{grid-template-columns:repeat(auto-fill,minmax(min(100%,190px),1fr))}
+.manage .box .meta{gap:8px}
+.manage .box::before{background:var(--blue);box-shadow:0 0 12px var(--blue)}
+.manage .box[disabled]{opacity:.5;cursor:wait;transform:none}
+.jobview{margin-top:14px;border-radius:14px;border:1px solid var(--line);background:#06090d;padding:14px 16px}
+.jobview[hidden]{display:none}
+.jobview .top{display:flex;justify-content:space-between;align-items:center;gap:10px;font-weight:600}
+.jobview pre{margin:10px 0 0;max-height:320px;overflow:auto;font:14px/1.5 var(--mono);color:#b9c6d8;white-space:pre-wrap;word-break:break-word}
+.jobview .x{background:none;border:1px solid var(--line);color:var(--dim);border-radius:9px;height:34px;padding:0 12px;cursor:pointer;font:600 14px Inter,sans-serif}
+dialog{border:1px solid #2c3f57;border-radius:18px;background:#0d1219;color:var(--ink);padding:22px;width:min(440px,92vw);box-shadow:0 30px 80px #000}
+dialog::backdrop{background:#000a}
+dialog h3{margin:0 0 6px;font:700 22px var(--head)}
+dialog p{margin:0 0 14px;color:var(--dim);font-size:15px}
+dialog label{display:block;font-size:14px;color:var(--dim);margin:12px 0 6px}
+dialog input,dialog select{width:100%;height:46px;border-radius:11px;border:1px solid #2c3a4d;background:#080b10;color:var(--ink);font:16px Inter,sans-serif;padding:0 12px}
+dialog input:focus,dialog select:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px #4cc9ff2a}
+dialog .err{color:var(--bad);font-size:14px;margin:10px 0 0;min-height:1em}
+dialog .row{display:flex;gap:10px;justify-content:flex-end;margin-top:16px}
+dialog button{height:44px;padding:0 18px;border-radius:11px;font:600 15px Inter,sans-serif;cursor:pointer;border:1px solid #2c3f57;background:#0b1016;color:#7cc4ff}
+dialog button.go{background:#2f8cff;border-color:#2f8cff;color:#fff}
+dialog button.go.danger{background:#c43c3c;border-color:#c43c3c}
 .empty{color:var(--dim);margin:0}
 
 /* instrument panel */
@@ -216,7 +241,28 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
     </div>
   </div></section>
 
+  <section class="manage" aria-label="Run BenchBox commands">
+    <h2 class="sec">Manage BenchBox</h2>
+    <div class="boxes" id="manage"></div>
+    <div class="jobview" id="jobview" hidden aria-live="polite">
+      <div class="top"><span id="jobtitle"></span><button class="x" id="jobclose" type="button">Close</button></div>
+      <pre id="joblog"></pre>
+    </div>
+  </section>
+
   <section class="launch" id="apps" aria-label="Your apps"></section>
+
+  <dialog id="ask">
+    <form id="askform" method="dialog">
+      <h3 id="asktitle"></h3>
+      <p id="askwhat"></p>
+      <div id="pickrow"><label for="pick">Which backup</label><select id="pick"></select></div>
+      <label for="pw">Your BenchBox password</label>
+      <input id="pw" type="password" autocomplete="current-password" required>
+      <p class="err" id="askerr"></p>
+      <div class="row"><button type="button" id="askno">Cancel</button><button class="go" id="askgo" type="submit">Run</button></div>
+    </form>
+  </dialog>
 
   <section class="cal" id="cal">
     <h2 class="sec">Coming up this week</h2>
@@ -250,7 +296,7 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
   const size = b => { const u = ['B','KB','MB','GB','TB']; let i = 0; b = +b || 0; while (b >= 1000 && i < 4) { b /= 1000; i++; } return (b < 10 && i ? b.toFixed(1) : Math.round(b)) + ' ' + u[i]; };
   const speed = b => size(b) + '/s';
   const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
-  const group = id => ['jellyfin', 'seerr', 'audiobookshelf'].includes(id) ? 'Watch' : ['gluetun', 'qbittorrent', 'sabnzbd', 'byparr', 'unpackerr', 'cleanuparr'].includes(id) ? 'Download'
+  const group = id => ['jellyfin', 'seerr', 'audiobookshelf', 'navidrome', 'kavita'].includes(id) ? 'Watch' : ['gluetun', 'qbittorrent', 'sabnzbd', 'byparr', 'unpackerr', 'cleanuparr'].includes(id) ? 'Download'
     : ['immich', 'vaultwarden', 'pihole', 'nextcloud', 'home-assistant', 'uptime-kuma', 'tailscale'].includes(id) ? 'Home' : 'Find';
 
   const pt = (a, r) => [60 + r * Math.cos(a), 60 + r * Math.sin(a)].map(n => n.toFixed(1)).join(' ');
@@ -283,6 +329,8 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
       ['jellyfin', 'Jellyfin', 8096, 'Watch movies, shows and music', [['Movies', 312, 'num'], ['Shows', 48, 'num'], ['Albums', 96, 'num']]],
       ['seerr', 'Seerr', 5055, 'Request movies and shows', [['Pending', 2, 'warn'], ['Requests', 57, 'num']]],
       ['audiobookshelf', 'Audiobookshelf', 13378, 'Audiobooks and podcasts', []],
+      ['navidrome', 'Navidrome', 4533, 'Your music, on your phone and in the browser', [['Songs', 1284, 'num']]],
+      ['kavita', 'Kavita', 5000, 'Ebooks, comics and manga', [['Series', 37, 'num'], ['Files', 212, 'num']]],
       ['sonarr', 'Sonarr', 8989, 'TV shows', [['Shows', 48, 'num'], ['Missing', 3, 'warn'], ['Queued', 1, 'num']]],
       ['radarr', 'Radarr', 7878, 'Movies', [['Movies', 312, 'num'], ['Missing', 0, 'warn'], ['Queued', 1, 'num']]],
       ['lidarr', 'Lidarr', 8686, 'Music', [['Artists', 41, 'num'], ['Missing', 5, 'warn'], ['Queued', 0, 'num']]],
@@ -303,7 +351,7 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
       ['tailscale', 'Tailscale', null, 'Opens your apps away from home', [['From', 'Anywhere', 'text']], 'Connected']
     ].map(([id, name, port, about, stats, state]) => ({id, name, port, about, stats, state, on: true, up: true, group: group(id)})),
     updates: {apps: ['sonarr', 'radarr'], benchbox: ''},
-    backups: {last: Math.round(Date.now() / 1000) - 2 * 86400 - 5400, count: 3}
+    backups: {last: Math.round(Date.now() / 1000) - 2 * 86400 - 5400, count: 3, names: ['2026-12-23-170512', '2026-12-16-020004', '2026-12-09-020003']}
   };
 
   const statVal = ([, x, kind]) => kind === 'speed' ? speed(x) : String(x);
@@ -355,7 +403,7 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
     const list = what.length < 3 ? what.join(' and ') : what.slice(0, -1).join(', ') + ' and ' + what.at(-1);
     $('upd').hidden = !what.length;
     $('upd').innerHTML = what.length ? `<span class="ic">↑</span><span><b>Updates are ready for ${esc(list)}.</b>
-      On your server, type <code>benchbox update</code>${u.benchbox ? ' (and <code>benchbox upgrade</code> for BenchBox itself)' : ''}. Your settings are backed up first.</span>` : '';
+      Press ${u.apps && u.apps.length ? '<b style="display:inline">Update apps</b>' : ''}${u.apps && u.apps.length && u.benchbox ? ' and ' : ''}${u.benchbox ? '<b style="display:inline">Upgrade BenchBox</b>' : ''} below. Your settings are backed up first.</span>` : '';
 
     const chip = $('vpnchip');
     chip.className = 'chip vpn ' + (v.on ? 'ok' : 'bad');
@@ -375,7 +423,7 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
       bk.innerHTML = `Last backup <b>${esc(when.toLocaleString([], {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}))}</b> · ${b.count} kept`;
     } else if (b) {
       bk.className = 'bk warn';
-      bk.innerHTML = '<b>No backups yet.</b> Type <code>benchbox backup</code> on your server to make one.';
+      bk.innerHTML = '<b>No backups yet.</b> Press Back up now below to make one.';
     }
 
     $('vpnlamp').textContent = v.on ? 'PROTECTED' : 'OFF';
@@ -419,6 +467,69 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
   $('findbtn').addEventListener('click', () => { const r = $('searchrow'); r.classList.toggle('open'); if (r.classList.contains('open')) $('q').focus(); else { $('q').value = ''; query = ''; if (data) drawApps(); } });
   $('q').addEventListener('input', e => { query = e.target.value.trim().toLowerCase(); if (data) drawApps(); });
   const live = document.body.dataset.app === 'live';
+
+  // ----- the Manage BenchBox buttons -----
+  const ACTS = {
+    update: ['Update apps', 'Get new versions of your apps', 'Gets new versions of your apps. Your settings are backed up first. The apps restart, so this page goes quiet for a minute or two.', 'benchbox update'],
+    upgrade: ['Upgrade BenchBox', 'Get the newest BenchBox', 'Gets the newest BenchBox from kellysworkbench.com and restarts with it. Your settings stay as they are.', 'benchbox upgrade'],
+    backup: ['Back up now', "Save every app's settings", "Saves every app's settings, not your media. The newest 5 backups are kept.", 'benchbox backup'],
+    restore: ['Restore', 'Go back to a backup', 'Puts every app back to its settings from the backup you pick. Changes made since then are lost. The apps restart.', 'benchbox restore'],
+    status: ['Status', 'See every app and how long it has run', 'Lists every BenchBox app and how long it has been running.', 'benchbox status']
+  };
+  let act = '', watching = null;
+  $('manage').innerHTML = Object.entries(ACTS).map(([id, [name, about, , cmd]]) =>
+    `<button class="box" type="button" data-act="${id}"><span class="top"><b>${name}</b></span><span class="about">${about}</span><span class="meta"><span>${cmd}</span><span>Run ›</span></span></button>`).join('');
+  const showJob = j => {
+    if (!j) return;
+    const [name] = ACTS[j.action] || [j.action];
+    const state = j.exit === null || j.exit === undefined ? '<span class="warn">Running…</span>' : j.exit === 0 ? '<span class="ok">Done</span>' : '<span class="bad">Stopped with a problem</span>';
+    $('jobtitle').innerHTML = `${esc(name)} · ${state}`;
+    $('joblog').textContent = j.log || 'Starting…';
+    $('joblog').scrollTop = $('joblog').scrollHeight;
+    $('jobview').hidden = false;
+  };
+  const follow = () => {
+    clearInterval(watching);
+    watching = setInterval(() => fetch('/api/job', {cache: 'no-store'}).then(r => r.ok ? r.json() : null).then(j => {
+      showJob(j);
+      if (j && j.exit !== null && j.exit !== undefined) { clearInterval(watching); load(); }
+    }).catch(() => { $('jobtitle').innerHTML += ' <span class="warn">(BenchBox is restarting, this page catches up by itself)</span>'; }), 2000);
+  };
+  $('manage').addEventListener('click', e => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    act = b.dataset.act;
+    const [name, , what] = ACTS[act];
+    $('asktitle').textContent = name; $('askwhat').textContent = what; $('askgo').textContent = name;
+    $('askgo').className = 'go' + (act === 'restore' ? ' danger' : '');
+    const names = (data && data.backups && data.backups.names) || [];
+    $('pickrow').hidden = act !== 'restore';
+    const when = n => { const m = n.match(/^(\d{4})-(\d\d)-(\d\d)-(\d\d)(\d\d)/); return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]).toLocaleString([], {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : n; };
+    $('pick').innerHTML = names.length ? names.map((n, i) => `<option value="${esc(n)}">${esc(when(n))}${i ? '' : ' (newest)'}</option>`).join('') : '<option value="">No backups yet</option>';
+    $('askerr').textContent = ''; $('pw').value = '';
+    $('ask').showModal(); $('pw').focus();
+  });
+  $('askno').addEventListener('click', () => $('ask').close());
+  $('jobclose').addEventListener('click', () => { $('jobview').hidden = true; });
+  $('askform').addEventListener('submit', e => {
+    e.preventDefault();
+    const name = act === 'restore' ? $('pick').value : '';
+    if (act === 'restore' && !name) { $('askerr').textContent = 'There are no backups to restore yet.'; return; }
+    if (!live) {  // the sample preview on kellysworkbench.com runs nothing
+      $('ask').close();
+      showJob({action: act, name, exit: 0, log: `Sample preview: nothing ran here.\nOn your own BenchBox this button runs: ${ACTS[act][3]}${name ? ' ' + name : ''}\nand shows what it prints right here.`});
+      return;
+    }
+    $('askgo').disabled = true; $('askerr').textContent = '';
+    fetch('/api/run', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: act, name, password: $('pw').value})})
+      .then(r => r.json().then(x => [r.ok, x])).then(([ok, x]) => {
+        if (!ok) { $('askerr').textContent = x.message || 'That didn\u2019t work.'; return; }
+        $('ask').close(); showJob({action: act, name, exit: null, log: ''}); follow();
+      }).catch(() => { $('askerr').textContent = 'Can\u2019t reach BenchBox right now.'; })
+      .finally(() => { $('askgo').disabled = false; $('pw').value = ''; });
+  });
+  if (live) fetch('/api/job', {cache: 'no-store'}).then(r => r.ok ? r.json() : null).then(j => {
+    if (j && (j.exit === null || Date.now() / 1000 - j.started < 3600)) { showJob(j); if (j.exit === null) follow(); }
+  }).catch(() => {});
   const load = () => fetch('/api/status', {cache: 'no-store'}).then(r => r.ok ? r.json() : Promise.reject())
     .then(draw).catch(() => {
       if (!live) { $('sample').hidden = false; draw(SAMPLE); return; }

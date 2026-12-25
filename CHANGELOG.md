@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0 (2026-12-25)
+
+Two new apps you can add. Each is a setup question, and each can be turned on later with `benchbox enable <app>`.
+
+- **Navidrome:** plays your music on your phone and in the browser, like your own Spotify. It plays the Music folder, so whatever Lidarr finds shows up there. Signs in with your BenchBox login. Page on port 4533.
+- **Kavita:** reads ebooks, comics and manga in the browser. It comes with Books and Comics libraries, in folders of those names in your media folder. Signs in with your BenchBox login. Page on port 5000.
+
+Both have a box on the dashboard (songs for Navidrome, series and files for Kavita), and their settings are in every backup.
+
+Also new: buttons on the dashboard, so you don't have to type commands. Under **Manage BenchBox** there's Update apps, Upgrade BenchBox, Back up now, Restore and Status. Each asks for your BenchBox password (the one `benchbox logins` shows), then runs and shows what it prints.
+
+Update with `benchbox upgrade`. Already installed? Turn them on with `benchbox enable navidrome` or `benchbox enable kavita`.
+On Windows, download BenchBoxSetup.exe again and run it. It keeps your settings and opens the two new ports to phones, TVs and other devices in the house (Windows 11).
+
 ## 1.2.0 (2026-12-12)
 
 Seven new apps you can add. Each is a setup question, and each can be turned on later with `benchbox enable <app>`.

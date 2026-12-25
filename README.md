@@ -18,6 +18,8 @@ Needs a Linux machine. Docker is installed if it's missing. Setup asks for a med
   - **Cleanuparr** (port 11011): clears stuck, slow and fake downloads. Make your account the first time you open it, then add Sonarr (`http://sonarr:8989`), Radarr (`http://radarr:7878`) and qBittorrent (`http://gluetun:8080`). `benchbox keys` shows the keys it asks for.
 - **Optional home apps (off unless you say yes):**
   - **Audiobookshelf** (port 13378): audiobooks and podcasts, with its own phone apps. Make your account the first time you open it, then add libraries for `/data/Audiobooks` and `/data/Podcasts`, the Audiobooks and Podcasts folders in your media folder.
+  - **Navidrome** (port 4533): plays your music on your phone and in the browser. It signs in with your BenchBox login and plays the Music folder, the same one Lidarr fills. Phone apps made for Subsonic connect with the same address and login. It looks for new music every hour, and right away on drives where it can see changes.
+  - **Kavita** (port 5000): reads ebooks, comics and manga in the browser. It signs in with your BenchBox login and comes with two libraries, Books and Comics, in folders of those names inside your media folder. Give each book or series its own folder, like `Books/Dune` or `Comics/Saga`; Kavita skips files sitting loose in Books or Comics. Its view of your media folder is read only.
   - **Nextcloud** (port 8090): your own cloud for files, calendars and contacts. It signs in with your BenchBox login and keeps your files in a Nextcloud folder inside your media folder. The first start takes a few minutes.
   - **Home Assistant** (port 8123): runs your smart home devices from one page. It uses the server's own network so it can find devices. Make your account the first time you open it.
   - **Uptime Kuma** (port 3001): watches your apps and websites and tells you when one goes down. Make your account the first time you open it.
@@ -38,7 +40,8 @@ Open `http://your-server:8888` for one page with everything on it, refreshed eve
 - The VPN: connected or not, the provider, the server it's connected to, the public IP, and the forwarded port with whether it's open (peers can reach qBittorrent), closed or down.
 - Download speeds for qBittorrent and SABnzbd.
 - A status box for every app, grouped into Watch, Find, Download and Home, that says Healthy or Down, with a few live numbers: shows, movies and artists, what's missing or queued, indexers and any failing, subtitles still needed, pending requests, and ads Pi-hole blocked today. Tap a box to open the app. Gluetun has its own box that says Connected, No VPN (running but not connected) or Down. Apps you didn't install show as Off, with the command that turns them on.
-- A yellow banner when updates are ready for any app or for BenchBox itself, with the command to run.
+- A yellow banner when updates are ready for any app or for BenchBox itself.
+- **Manage BenchBox** buttons: Update apps, Upgrade BenchBox, Back up now, Restore and Status. Each asks for your BenchBox password, then runs the same thing as the command and shows what it prints. The apps restart during an update or a restore, so the page goes quiet for a minute and then catches up. The dashboard has no Docker access itself; the benchbox-updates container runs the job, and only when the dashboard passes it a key from `.env`.
 - What's coming up this week from Sonarr, Radarr and Lidarr's calendars, and what Jellyfin added most recently.
 - A Built by Kelly's Workbench section at the bottom, with links to kellysworkbench.com and its Donate section.
 
@@ -56,6 +59,7 @@ The containers carry Arcane icon labels, and the dashboard has a health check, s
 
 - Unpackerr given the keys for Sonarr, Radarr and Lidarr, and Recyclarr given the keys for Sonarr and Radarr.
 - Nextcloud set up with your login, its own database and your server's address.
+- Navidrome and Kavita set up with your login, Navidrome playing your Music folder and Kavita with Books and Comics libraries.
 
 Left for you: indexers in Prowlarr, your Usenet server in SABnzbd, and first-time setup in Bazarr, Seerr, Cleanuparr, Audiobookshelf, Home Assistant and Uptime Kuma.
 
@@ -85,7 +89,7 @@ Build it with `windows/build.sh` (Go 1.24+, go-winres, Python with Pillow). It i
 ## Updates and backups
 
 - BenchBox checks for app updates every 6 hours and shows them on the dashboard. `benchbox check` checks right away.
-- `benchbox update` saves a backup first, then updates the apps. If something breaks, `benchbox restore` puts every app back the way it was.
+- `benchbox update` (or the dashboard's Update apps button) saves a backup first, then updates the apps. If something breaks, `benchbox restore` puts every app back the way it was.
 - Backups are in /opt/benchbox/backups. Each holds your settings and every app's settings (not your media), and the newest 5 are kept. `benchbox backup` makes one any time.
 - **Phone alerts:** install the free ntfy app, subscribe to a topic name only you would guess, then run `benchbox notify https://ntfy.sh/your-topic`. You get a test message right away, and one whenever updates are ready. `benchbox notify off` stops them.
 
@@ -100,7 +104,7 @@ It asks you to type yes, then removes every BenchBox app and image. It asks whet
     benchbox install | up | update | upgrade | wire | status | logins | keys
     benchbox backup | restore | check | notify <url|off> | tailscale
     benchbox enable <app>     # jellyfin, sabnzbd, lidarr, bazarr, seerr, unpackerr, recyclarr, cleanuparr,
-                              # audiobookshelf, immich, vaultwarden, pihole, nextcloud, home-assistant, uptime-kuma, tailscale
+                              # audiobookshelf, navidrome, kavita, immich, vaultwarden, pihole, nextcloud, home-assistant, uptime-kuma, tailscale
     benchbox disable <app>
     sudo benchbox uninstall
 

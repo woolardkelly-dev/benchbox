@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """BenchBox dashboard: one page with every app, the server's health, the VPN, downloads and new media."""
-import collections, glob, json, os, re, ssl, threading, time, urllib.error, urllib.parse, urllib.request
+import collections, glob, hmac, json, os, re, ssl, threading, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -9,6 +9,8 @@ S = '/opt/benchbox'
 APPS = [('jellyfin', 'Jellyfin', 'jellyfin', 'jellyfin:8096', 8096, 'Watch movies, shows and music', 'Watch'),
         ('seerr', 'Seerr', 'seerr', 'seerr:5055', 5055, 'Request movies and shows', 'Watch'),
         ('audiobookshelf', 'Audiobookshelf', 'audiobookshelf', 'audiobookshelf:80', 13378, 'Audiobooks and podcasts', 'Watch'),
+        ('navidrome', 'Navidrome', 'navidrome', 'navidrome:4533', 4533, 'Your music, on your phone and in the browser', 'Watch'),
+        ('kavita', 'Kavita', 'kavita', 'kavita:5000', 5000, 'Ebooks, comics and manga', 'Watch'),
         ('sonarr', 'Sonarr', None, 'sonarr:8989', 8989, 'TV shows', 'Find'),
         ('radarr', 'Radarr', None, 'radarr:7878', 7878, 'Movies', 'Find'),
         ('lidarr', 'Lidarr', 'lidarr', 'lidarr:8686', 8686, 'Music', 'Find'),
@@ -154,6 +156,21 @@ def total(app, path):
 
 
 PH = {}
+KV = {}
+
+
+def kavita(e):  # Kavita's API with a reused sign-in, signing in again when it lapses
+    for _ in range(2):
+        if not KV.get('token'):
+            KV['token'] = getj('http://kavita:5000/api/account/login', data=json.dumps(
+                {'username': e['ADMIN_USER'], 'password': e['ADMIN_PASS']}).encode(),
+                headers={'Content-Type': 'application/json'})['token']
+        try:
+            return getj('http://kavita:5000/api/stats/server/stats', headers={'Authorization': 'Bearer ' + KV['token']})
+        except urllib.error.HTTPError as x:
+            if x.code != 401:
+                raise
+            KV.clear()
 
 
 def pihole(path, e):  # Pi-hole's API with one reused session (it allows only a few at a time)
@@ -181,9 +198,46 @@ def tailscale(e):  # Tailscale runs on the server's own network, so its health c
 
 
 def backups():
-    """When the newest backup was made, and how many are kept."""
+    """When the newest backup was made, how many are kept, and their names for the Restore button."""
     have = sorted(glob.glob(f'{S}/backups/benchbox-*.tar.gz'))
-    return dict(last=int(os.path.getmtime(have[-1])) if have else None, count=len(have))
+    return dict(last=int(os.path.getmtime(have[-1])) if have else None, count=len(have),
+                names=[os.path.basename(h)[9:-7] for h in reversed(have)])
+
+
+def job():
+    """The last job a button started, and what it printed."""
+    try:
+        j = json.load(open(f'{S}/jobs/job.json'))
+    except (OSError, ValueError):
+        return None
+    try:
+        log = open(f'{S}/jobs/job.log', errors='replace').read()[-12000:]
+    except OSError:
+        log = ''
+    try:
+        j['exit'] = int(open(f'{S}/jobs/job.exit').read().strip())
+    except (OSError, ValueError):
+        j['exit'] = None  # still running
+    j['log'] = log
+    return j
+
+
+def run(body):
+    """A button press: checks the BenchBox password, then asks benchbox-updates to run the job."""
+    e = env()
+    if not hmac.compare_digest(str(body.get('password', '')).encode(), e.get('ADMIN_PASS', '').encode()) or not e.get('ADMIN_PASS'):
+        time.sleep(2)  # slows down guessing
+        return 403, {'message': "That password isn't right. Type benchbox logins on your server to see it."}
+    req = urllib.request.Request('http://benchbox-updates:8899/run', json.dumps(
+        {'action': body.get('action', ''), 'name': body.get('name', '')}).encode(),
+        {'Content-Type': 'application/json', 'X-Key': e.get('RUNNER_KEY', '')}, method='POST')
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as x:
+        return x.code, json.loads(x.read() or b'{}')
+    except OSError:
+        return 503, {'message': "BenchBox's update helper isn't answering. Wait a minute and try again."}
 
 
 def updates():
@@ -223,6 +277,13 @@ def stats(app, e):
             k = json.load(open(f'{S}/config/seerr/settings.json')).get('main', {}).get('apiKey', '')
             c = getj('http://seerr:5055/api/v1/request/count', headers={'X-Api-Key': k})
             return [['Pending', c.get('pending', 0), 'warn'], ['Requests', c.get('total', 0), 'num']]
+        if app == 'navidrome':  # the Subsonic API that Navidrome's phone apps use
+            q = urllib.parse.urlencode(dict(u=e['ADMIN_USER'], p='enc:' + e['ADMIN_PASS'].encode().hex(), v='1.16.1', c='benchbox', f='json'))
+            s = getj(f'http://navidrome:4533/rest/getScanStatus?{q}')['subsonic-response']['scanStatus']
+            return [['Songs', s.get('count', 0), 'num']] + ([['Now', 'Scanning', 'text']] if s.get('scanning') else [])
+        if app == 'kavita':
+            k = kavita(e)
+            return [['Series', k.get('seriesCount', 0), 'num'], ['Files', k.get('totalFiles', 0), 'num']]
         if app == 'jellyfin':
             c = jf('/Items/Counts')
             return [['Movies', c.get('MovieCount', 0), 'num'], ['Shows', c.get('SeriesCount', 0), 'num'],
@@ -327,8 +388,26 @@ def status():
 
 
 class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != '/api/run':
+            self.send_error(404)
+            return
+        try:
+            n = int(self.headers.get('Content-Length') or 0)
+            code, out = run(json.loads(self.rfile.read(n) if 0 < n < 10000 else b'{}'))
+        except ValueError:
+            code, out = 400, {'message': 'Bad request'}
+        body = json.dumps(out).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
-        if self.path == '/api/status':
+        if self.path == '/api/job':
+            body, kind = json.dumps(job()).encode(), 'application/json'
+        elif self.path == '/api/status':
             body, kind = json.dumps(status()).encode(), 'application/json'
         elif self.path == '/health':
             body, kind = b'ok', 'text/plain'

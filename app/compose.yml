@@ -284,6 +284,38 @@ services:
     ports:
       - 13378:80
 
+  navidrome:
+    profiles: [navidrome]
+    image: deluan/navidrome:latest
+    container_name: navidrome
+    labels:
+      com.getarcaneapp.arcane.icon: navidrome
+    restart: unless-stopped
+    user: ${PUID}:${PGID}
+    environment:
+      TZ: ${TZ}
+      ND_SCANNER_SCHEDULE: 1h   # also looks every hour, for drives where it can't see changes as they happen
+    volumes:
+      - ./config/navidrome:/data
+      - ${DATA}/${MUSIC_DIR:-Music}:/music:ro   # the same Music folder Lidarr fills
+    ports:
+      - 4533:4533
+
+  kavita:
+    profiles: [kavita]
+    image: jvmilazz0/kavita:latest
+    container_name: kavita
+    labels:
+      com.getarcaneapp.arcane.icon: kavita
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ./config/kavita:/kavita/config
+      - ${DATA}:/data:ro   # your books go in Books and Comics inside your media folder
+    ports:
+      - 5000:5000
+
   # ----- Home apps -----
   immich:
     profiles: [immich]
