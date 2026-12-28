@@ -1,0 +1,76 @@
+name: checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version numbers match
+        run: |
+          v=$(cat app/VERSION)
+          grep -qx "## $v (.*)" CHANGELOG.md || { echo "CHANGELOG.md has no entry for $v"; exit 1; }
+          grep -q "Version   = \"$v\"" windows/shared/shared.go || { echo "windows/shared/shared.go doesn't say $v"; exit 1; }
+          [ "$(grep -m1 '^## ' CHANGELOG.md)" = "$(grep -m1 "^## $v " CHANGELOG.md)" ] || { echo "$v isn't the top entry in CHANGELOG.md"; exit 1; }
+
+      - name: Installer script
+        run: shellcheck -s sh install.sh
+
+      - name: Python files
+        run: python3 -m py_compile app/benchbox.py app/dashboard.py
+
+      - name: Compose file, every optional app turned on
+        working-directory: app
+        run: |
+          cat > .env <<'ENV'
+          ADMIN_USER=test
+          ADMIN_PASS=test
+          DATA=/tmp
+          MUSIC_DIR=/tmp
+          PUID=1000
+          PGID=1000
+          TZ=UTC
+          LAN_IP=192.168.1.2
+          VPN_PROVIDER=custom
+          VPN_TYPE=wireguard
+          VPN_USER=x
+          VPN_PASS=x
+          VPN_PORT=1
+          PORT_FORWARDING=off
+          SERVER_COUNTRIES=x
+          SERVER_REGIONS=x
+          OVPN_CONFIG=/tmp/x
+          WG_KEY=x
+          WG_PUBLIC_KEY=x
+          WG_PRESHARED_KEY=x
+          WG_ADDRESS=10.0.0.2/32
+          WG_ENDPOINT_IP=10.0.0.1
+          WG_ENDPOINT_PORT=1
+          GLUETUN_KEY=x
+          RECYCLARR_KEY=x
+          IMMICH_DB_PASS=x
+          NC_DB_PASS=x
+          NC_DOMAINS=x
+          TS_AUTHKEY=x
+          ENV
+          docker compose --profile '*' config -q
+
+      - name: Container image builds
+        run: docker build -q -t benchbox app
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: windows/go.mod
+
+      - name: Windows setup builds and its tests pass
+        working-directory: windows
+        run: |
+          go vet ./shared
+          go test ./shared
+          export GOOS=windows GOARCH=amd64 CGO_ENABLED=0
+          go build -trimpath -ldflags "-H windowsgui" -o setup/BenchBox.exe ./tray
+          go build -trimpath -o BenchBoxSetup.exe ./setup
