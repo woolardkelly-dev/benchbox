@@ -2,6 +2,8 @@
 
 A one-command media stack from Kelly's Workbench. It installs the arr apps in containers and wires them together, SparkBox-style.
 
+![The BenchBox dashboard on a fresh install: server health, the VPN connected with its port open, and a status box for every app](docs/dashboard.jpg)
+
 ## Install (for anyone)
 
     curl -fsSL https://kellysworkbench.com/benchbox/install.sh | sudo bash
