@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1 (2026-12-28)
+
+Fixes the Windows setup on the newest WSL.
+
+- **Windows setup:** it stopped at step 2 with `usermod: user '' does not exist` on WSL 3.0.5 and newer. Setup now runs its commands inside BenchBox's Linux the way newer WSL expects. The tray icon's terminal buttons get the same fix. If setup stopped for you, download the new BenchBoxSetup.exe and run it. It carries on where it stopped.
+- **Linux installs:** nothing changed. `benchbox upgrade` only brings the version number up to date.
+
 ## 1.3.0 (2026-12-25)
 
 Two new apps you can add. Each is a setup question, and each can be turned on later with `benchbox enable <app>`.

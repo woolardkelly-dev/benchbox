@@ -153,7 +153,7 @@ func status() (bool, int) {
 func terminal(cmd string) {
 	args := []string{"-d", shared.Distro, "--cd", "~"} // as BenchBox's everyday user
 	if cmd != "" {
-		args = append(args, "--", "bash", "-c", cmd)
+		args = append(args, "--exec", "bash", "-c", cmd)
 	}
 	c := exec.Command("wsl.exe", args...)
 	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: newConsole}

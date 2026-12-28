@@ -12,7 +12,7 @@ const (
 	Dashboard = "http://localhost:8888"              // the dashboard, from this PC
 	Site      = "https://kellysworkbench.com/benchbox"
 	Home      = "https://kellysworkbench.com"
-	Version   = "1.3.0"
+	Version   = "1.3.1"
 )
 
 // WSL's own id for its Linux, used by the Hyper-V firewall rules.

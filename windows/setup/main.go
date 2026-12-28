@@ -167,7 +167,7 @@ func install() error {
 		fmt.Println("BenchBox's Linux is already here, so setup will update BenchBox and keep your settings.")
 		exec.Command("taskkill.exe", "/IM", "BenchBox.exe", "/F").Run() // the tray app is replaced below
 	}
-	user, err := wslOut("-d", shared.Distro, "-u", "root", "--", "sh", "-c", shared.LinuxSetup)
+	user, err := wslOut("-d", shared.Distro, "-u", "root", "--exec", "sh", "-c", shared.LinuxSetup)
 	if err != nil {
 		return fmt.Errorf("couldn't prepare BenchBox's Linux: %s", strings.TrimSpace(user))
 	}
@@ -210,7 +210,7 @@ func install() error {
 		fmt.Printf("If you're starting fresh, press Enter at the folder question to use %s\\Media.\n\n", root)
 	}
 	cmd := fmt.Sprintf("curl -fsSL %s/install.sh | sudo BENCHBOX_URL=%s bash", site, site)
-	if err := wsl("-d", shared.Distro, "-u", user, "--cd", "~", "--", "bash", "-c", cmd); err != nil {
+	if err := wsl("-d", shared.Distro, "-u", user, "--cd", "~", "--exec", "bash", "-c", cmd); err != nil {
 		return errors.New("BenchBox setup stopped before it finished. Run BenchBoxSetup again to pick up where it left off.\n" +
 			"Your answers are kept.")
 	}
@@ -398,7 +398,7 @@ func uninstall() error {
 	if have {
 		if yes(fmt.Sprintf("Keep a copy of the apps' settings in %s, in case you install again?", root), true) {
 			name := "benchbox-settings-" + time.Now().Format("2006-01-02") + ".tar.gz"
-			out, err := wslOut("-d", shared.Distro, "-u", "root", "--", "sh", "-c",
+			out, err := wslOut("-d", shared.Distro, "-u", "root", "--exec", "sh", "-c",
 				"tar -czf /mnt/c/BenchBox/"+name+" --exclude=benchbox/backups -C /opt benchbox")
 			if err != nil {
 				fmt.Printf("Couldn't save the copy (%s). Stopping, so nothing is lost.\n", strings.TrimSpace(out))
