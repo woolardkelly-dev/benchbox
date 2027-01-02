@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.4.0 (2027-01-01)
+
+Mining apps, and four more home apps. Each is a setup question, and each can be turned on later with `benchbox enable <app>`.
+
+Mining:
+
+- **MinerSentinel:** watches your Bitaxe, NerdQAxe, NMAxe and Avalon miners on one page: hashrate, heat, power and best share, with history. Setup asks for your miners' addresses and adds them for you. Signs in with your BenchBox login. If you use `benchbox notify`, its alerts go to the same phone topic. Page on port 3080.
+- **Solo pool:** your own Bitcoin Cash solo pool (ckpool) with its own Bitcoin Cash Node, so your miners mine to you and not to someone else's pool. A block one of them finds pays your address in full, with no pool fee. Miners connect on port 3333, with your Bitcoin Cash address (the legacy kind, starting with 1) as the user. The node keeps only the newest 10 GB of blocks, so it needs about 30 GB. The first time it reads the whole chain to catch up, which takes a day or more. BenchBox builds ckpool on your computer from a pinned version of its source.
+
+Home:
+
+- **Paperless-ngx:** files your scanned paperwork and reads every page, so you can search it. Drop scans in the Paperless/Inbox folder. Signs in with your BenchBox login. Page on port 8010.
+- **Stirling PDF:** PDF tools in the browser: merge, split, sign, shrink and convert. Signs in with your BenchBox login. Page on port 8070.
+- **RomM:** your retro game library with box art, playable in the browser. Games go in Games/roms, one folder per system. Signs in with your BenchBox login. Page on port 8095.
+- **Dozzle:** every app's log, live in the browser, for when something goes wrong. Signs in with your BenchBox login. Page on port 9999.
+
+The dashboard has a new Mine row: how many miners are up and their total hashrate, and how far the pool's node has caught up with the miners connected to it. The other four have boxes too.
+
+Also fixed: the update check stopped with an error if an app you'd just turned on hadn't downloaded yet.
+
+Update with `benchbox upgrade`. Already installed? Turn them on with, for example, `benchbox enable minersentinel`.
+On Windows, download BenchBoxSetup.exe again and run it. It keeps your settings and opens the new ports to phones, TVs, miners and other devices in the house (Windows 11).
+
 ## 1.3.1 (2026-12-28)
 
 Fixes the Windows setup on the newest WSL.

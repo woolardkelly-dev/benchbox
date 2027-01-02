@@ -27,20 +27,34 @@ OPTIONAL = {'jellyfin': ('plays your movies and shows on TV and phone', 'y'),
             'nextcloud': ('your own cloud for files, calendars and contacts, like Google Drive', 'n'),
             'home-assistant': ('runs your smart home devices from one page', 'n'),
             'uptime-kuma': ('watches your apps and websites and tells you when one goes down', 'n'),
+            'paperless': ('files your scanned paperwork and makes every page searchable', 'n'),
+            'stirling-pdf': ('PDF tools in the browser: merge, split, sign, shrink and convert', 'n'),
+            'romm': ('your retro game library, with box art, playable in the browser', 'n'),
+            'dozzle': ("shows every app's log live in the browser, for when something goes wrong", 'n'),
+            'minersentinel': ('watches your Bitaxe and other home miners: hashrate, heat, alerts to your phone', 'n'),
+            'solopool': ('your own Bitcoin Cash solo pool and node, so your miners mine to you; '
+                         'needs about 30 GB and a day or more to catch up the first time', 'n'),
             'tailscale': ('opens your apps from anywhere, like on your phone away from home; free account', 'n')}
 PORTS = {'dashboard': 8888, 'prowlarr': 9696, 'sonarr': 8989, 'radarr': 7878, 'qbittorrent': 8080, 'byparr': 8191,
          'jellyfin': 8096, 'sabnzbd': 8085, 'lidarr': 8686, 'bazarr': 6767, 'seerr': 5055,
          'unpackerr': None, 'recyclarr': 7982, 'cleanuparr': 11011, 'audiobookshelf': 13378,
          'navidrome': 4533, 'kavita': 5000,
          'immich': 2283, 'vaultwarden': 8443, 'pihole': 8053, 'nextcloud': 8090, 'home-assistant': 8123,
-         'uptime-kuma': 3001, 'tailscale': None}
+         'uptime-kuma': 3001, 'paperless': 8010, 'stirling-pdf': 8070, 'romm': 8095, 'dozzle': 9999,
+         'minersentinel': 3080, 'solopool': 3333, 'tailscale': None}
 NICE = {'pihole': 'Pi-hole', 'qbittorrent': 'qBittorrent', 'sabnzbd': 'SABnzbd', 'home-assistant': 'Home Assistant',
-        'uptime-kuma': 'Uptime Kuma', 'nextcloud-db': 'Nextcloud database'}
-SIDECARS = {'immich': ['immich-ml', 'immich-redis', 'immich-db'], 'nextcloud': ['nextcloud-db']}
+        'uptime-kuma': 'Uptime Kuma', 'nextcloud-db': 'Nextcloud database', 'paperless': 'Paperless-ngx',
+        'stirling-pdf': 'Stirling PDF', 'romm': 'RomM', 'minersentinel': 'MinerSentinel', 'solopool': 'The solo pool'}
+SIDECARS = {'immich': ['immich-ml', 'immich-redis', 'immich-db'], 'nextcloud': ['nextcloud-db'],
+            'paperless': ['paperless-redis', 'paperless-db'], 'romm': ['romm-db'],
+            'minersentinel': ['ms-api', 'ms-collector', 'ms-db'], 'solopool': ['bchn']}
+CKPOOL = 'benchbox-ckpool:c7f288b'  # built on your computer from /app/ckpool, tagged with the ckpool commit it builds
+BCH_ADDR = re.compile(r'^[13][1-9A-HJ-NP-Za-km-z]{25,34}$')  # the legacy kind, starting with 1 or 3; ckpool reads no other
 KEEP = 5  # backups kept in /opt/benchbox/backups
 SKIP = {'cache', 'logs', 'Logs', 'MediaCover', 'model-cache', 'transcodes', 'resources'}  # rebuilt by the apps, left out of backups
 SKIP_PATHS = ('config/nextcloud/html',  # Nextcloud's program files, put back from its image on start
-              'config/kavita/temp', 'config/kavita/cache-long', 'config/kavita/backups')  # Kavita's scratch files and its own copies
+              'config/kavita/temp', 'config/kavita/cache-long', 'config/kavita/backups',  # Kavita's scratch files and its own copies
+              'config/romm/resources', 'config/ckpool/logs')  # RomM's downloaded box art, the pool's logs
 PF = {'private internet access', 'protonvpn'}  # Gluetun can forward a port with these
 # app: (api version, media folder, SABnzbd category field, SABnzbd category)
 ARRS = {'sonarr': ('v3', 'TV_DIR', 'tvCategory', 'tv'),
@@ -218,7 +232,27 @@ def wizard():
         print('Tailscale signs in with a link, or with an auth key from login.tailscale.com (Settings, then Keys).')
         e['TS_AUTHKEY'] = ask('Tailscale auth key, or press Enter to get a sign-in link instead', blank=True)
     e['COMPOSE_PROFILES'] = ','.join(on)
+    extras(e, on)
     save(e)
+
+
+def extras(e, on):
+    """The few questions the mining apps need, asked only when they're on and not answered yet."""
+    if 'minersentinel' in on and 'MINERS' not in e:
+        print('MinerSentinel: the addresses of your miners, the same ones you open them at, like 192.168.1.105.')
+        e['MINERS'] = ','.join(x for x in re.split(r'[\s,]+', ask('Miner addresses, separated by commas '
+                                                                  '(or press Enter to add them later in MinerSentinel)', blank=True))
+                               if re.fullmatch(r'[\w.-]+', x))
+    if 'solopool' in on and 'BCH_ADDRESS' not in e:
+        print('The solo pool: a block your miners find pays the Bitcoin Cash address each miner signs in with.\n'
+              'BenchBox needs one of yours to start the pool. It has to be the legacy kind that starts with 1;\n'
+              'Electron Cash and most wallets show it if you turn off CashAddr in their settings.')
+        while True:
+            a = ask('Your Bitcoin Cash address (starts with 1)')
+            if BCH_ADDR.match(a):
+                break
+            print("That doesn't look like a legacy Bitcoin Cash address. It starts with 1 and has no bitcoincash: in front.")
+        e['BCH_ADDRESS'] = a
 
 
 def hosttailscale():  # Tailscale installed on the server itself
@@ -282,6 +316,12 @@ def prepare(e):
         e['IMMICH_DB_PASS'] = secrets.token_hex(16)
     if 'nextcloud' in on and not e.get('NC_DB_PASS'):
         e['NC_DB_PASS'] = secrets.token_hex(16)
+    for app, k, make in (('paperless', 'PAPERLESS_DB_PASS', 16), ('paperless', 'PAPERLESS_SECRET', 32),
+                         ('romm', 'ROMM_DB_PASS', 16), ('romm', 'ROMM_SECRET', 32),
+                         ('minersentinel', 'MS_DB_PASS', 16), ('minersentinel', 'MS_SECRET', 32),
+                         ('solopool', 'BCH_RPC_PASS', 24)):
+        if app in on and not e.get(k):
+            e[k] = secrets.token_hex(make)
     if 'recyclarr' in on and not e.get('RECYCLARR_KEY'):
         e['RECYCLARR_KEY'] = secrets.token_hex(32)  # Recyclarr won't start without a key of 32 characters or more
     e['LAN_IP'] = lanip()  # Pi-hole answers DNS on this address only, so it doesn't clash with Ubuntu's own
@@ -301,6 +341,9 @@ def prepare(e):
     dirs = [e.get(k, v[0]) for k, v in FOLDERS.items()] + ['downloads/torrents', 'downloads/usenet'] + (['Immich'] if 'immich' in on else [])
     dirs += ['Audiobooks', 'Podcasts'] if 'audiobookshelf' in on else []
     dirs += ['Books', 'Comics'] if 'kavita' in on else []
+    dirs += ['Paperless/Inbox', 'Paperless/Files'] if 'paperless' in on else []
+    dirs += ['Games/roms', 'Games/bios'] if 'romm' in on else []
+    dirs += ['BCH-node'] if 'solopool' in on else []  # the node's copy of the chain; kept out of backups
     # makes only what's missing; folders you already have are left exactly as they are
     mk = ' ; '.join(f'[ -d {q} ] || {{ mkdir -p {q} && chown {u}:{g} {q}; }}' for q in (shlex.quote('/d/' + d) for d in dirs))
     if 'nextcloud' in on:  # Nextcloud runs as www-data (33) and wants its files folder kept to itself
@@ -311,7 +354,7 @@ def prepare(e):
     # apps that run as you need their folders made by you; Docker would make them as root
     mine = {'recyclarr': ['recyclarr'], 'unpackerr': ['unpackerr'],
             'audiobookshelf': ['audiobookshelf', 'audiobookshelf/config', 'audiobookshelf/metadata'],
-            'navidrome': ['navidrome']}
+            'navidrome': ['navidrome'], 'paperless': ['paperless', 'paperless/data']}
     for d in (d for a, l in mine.items() if a in on for d in l):
         if not os.path.exists(f'{S}/config/{d}'):
             os.makedirs(f'{S}/config/{d}')
@@ -321,6 +364,16 @@ def prepare(e):
             if not os.path.exists(f'{S}/config/nextcloud/{d}'):
                 os.makedirs(f'{S}/config/nextcloud/{d}')
                 os.chown(f'{S}/config/nextcloud/{d}', 33, 33)
+    if 'dozzle' in on and not os.path.exists(f'{S}/config/dozzle/users.yml'):  # Dozzle's login, the same as the other apps
+        r = subprocess.run(['docker', 'run', '--rm', 'amir20/dozzle:latest', 'generate', '--password', e['ADMIN_PASS'],
+                            '--name', e['ADMIN_USER'], e['ADMIN_USER']], capture_output=True, text=True)
+        if r.returncode == 0 and 'users:' in r.stdout:
+            os.makedirs(f'{S}/config/dozzle', exist_ok=True)
+            with open(f'{S}/config/dozzle/users.yml', 'w') as f:
+                f.write(r.stdout)
+            os.chmod(f'{S}/config/dozzle/users.yml', 0o600)
+    if 'solopool' in on:
+        pool(e)
     p = f'{S}/config/qbittorrent/qBittorrent/qBittorrent.conf'
     if not os.path.exists(p):  # qBittorrent login and save folder, before its first start
         os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -334,6 +387,24 @@ def prepare(e):
                     f'WebUI\\Password_PBKDF2="{pw}"\n')
         for d in (f'{S}/config/qbittorrent', os.path.dirname(p), p):
             os.chown(d, int(u), int(g))
+
+
+def pool(e):
+    """The solo pool's settings, and its ckpool image, built here from ckpool's source the first time."""
+    c = {'btcd': [{'url': 'bchn:8332', 'auth': 'benchbox', 'pass': e['BCH_RPC_PASS'], 'notify': True}],
+         'btcaddress': e['BCH_ADDRESS'],  # ckpool wants one; in solo mode each miner is paid to the address it signs in with
+         'serverurl': ['0.0.0.0:3333'], 'mindiff': 512, 'startdiff': 10000, 'zmqblock': 'tcp://bchn:28332',
+         'logdir': '/logs'}
+    os.makedirs(f'{S}/config/ckpool/logs', exist_ok=True)
+    with open(f'{S}/config/ckpool/ckpool.conf', 'w') as f:
+        json.dump(c, f, indent=1)
+    os.chmod(f'{S}/config/ckpool/ckpool.conf', 0o600)  # it holds the node's password; only ckpool reads it
+    for d in (f'{S}/config/ckpool/ckpool.conf', f'{S}/config/ckpool/logs', *glob.glob(f'{S}/config/ckpool/logs/**', recursive=True)):
+        os.chown(d, 1500, 1500)  # ckpool runs as its own user, 1500
+    if subprocess.run(['docker', 'image', 'inspect', CKPOOL], capture_output=True).returncode:
+        print('Building the solo pool (ckpool) from its source. This takes a few minutes the first time.')
+        if subprocess.run(['docker', 'build', '-q', '-t', CKPOOL, '/app/ckpool'], stdout=subprocess.DEVNULL).returncode:
+            sys.exit("The solo pool didn't build. Check your internet connection and run: benchbox up")
 
 
 # ---------- wiring (like SparkBox's arr-bootstrap; safe to re-run) ----------
@@ -436,6 +507,10 @@ def wire():
         navidrome(user, pw, e)
     if 'kavita' in on:
         kavita(user, pw)
+    if 'romm' in on:
+        romm(user, pw)
+    if 'minersentinel' in on:
+        minersentinel(user, pw, e)
 
     base = 'http://localhost:9696/api/v1'
     key = apikey('prowlarr', 'config.xml', r'<ApiKey>(\w+)</ApiKey>', base + '/system/status?apikey={key}')
@@ -597,6 +672,68 @@ def kavita(user, pw):
     print('kavita: login set, Books and Comics libraries')
 
 
+def browser(base, cookie, header):
+    """A sign-in that keeps its cookies, for apps that check a CSRF token the way a browser sends it."""
+    jar = __import__('http.cookiejar').cookiejar.CookieJar()
+    web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    def call(path, body=None):
+        tok = next((c.value for c in jar if c.name == cookie), '')
+        req = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(),
+                                     {'Content-Type': 'application/json', header: tok, 'Referer': base + '/', 'Origin': base})
+        with web.open(req, timeout=30) as x:
+            return json.loads(x.read() or b'null')
+    return call
+
+
+def romm(user, pw):
+    r = 'http://localhost:8095'
+    until(lambda: urllib.request.urlopen(f'{r}/api/heartbeat', timeout=5), 'romm')
+    call = browser(r, 'romm_csrftoken', 'x-csrftoken')
+    call('/api/heartbeat')  # hands out the token
+    # before RomM has an admin, anyone can make one; after that this is refused, and your account is left as it is
+    made = first('romm: already has its own admin, left as it is',
+                 lambda: call('/api/users', dict(username=user, password=pw, email=f'{user}@benchbox.home', role='admin')))
+    print(f"romm: {'login set, ' if made else ''}put games in Games/roms, one folder per system, like Games/roms/snes")
+
+
+def node():
+    """How far the solo pool's node has caught up, in plain words."""
+    r = subprocess.run(['docker', 'exec', 'bchn', 'bitcoin-cli', '-rpcuser=benchbox', f"-rpcpassword={load().get('BCH_RPC_PASS', '')}",
+                        'getblockchaininfo'], capture_output=True, text=True)
+    try:
+        j = json.loads(r.stdout)
+    except ValueError:
+        return 'The node is starting.'
+    if not j.get('headers'):
+        return 'The node is looking for other nodes to catch up from.'
+    if not j.get('initialblockdownload'):
+        return f"The node has caught up (block {j['blocks']:,}), so your miners can mine now."
+    return (f"The node is catching up: {100 * j.get('verificationprogress', 0):.1f}% (block {j['blocks']:,} of "
+            f"{j['headers']:,}). Until it's done, the pool gives miners no work.")
+
+
+def minersentinel(user, pw, e):
+    """Signs in to MinerSentinel and adds the miners you listed in setup that it doesn't have yet."""
+    m = 'http://localhost:3080'
+    until(lambda: urllib.request.urlopen(f'{m}/api/auth/csrf/', timeout=5), 'minersentinel')
+    call = browser(m, 'csrftoken', 'X-CSRFToken')
+    def add():
+        call('/api/auth/csrf/')
+        call('/api/auth/login/', {'username': user, 'password': pw})
+        have = call('/api/devices/')
+        have = have.get('results', have) if isinstance(have, dict) else have
+        ips = {d.get('ip_address') for d in have}
+        new = [ip for ip in filter(None, e.get('MINERS', '').split(',')) if ip not in ips]
+        for n, ip in enumerate(new, len(have) + 1):
+            call('/api/devices/', dict(device_id=f'miner-{n}', device_name=f'Miner {n}', make='bitaxe', ip_address=ip,
+                                       is_active=True))
+        return len(have) + len(new), len(new)
+    got = first('minersentinel: sign in with the login above and add your miners under Settings, then Devices', add)
+    if got:
+        print(f"minersentinel: login set, watching {got[0]} miner{'' if got[0] == 1 else 's'}"
+              + (f' ({got[1]} added now)' if got[1] else '') + (', alerts go to your phone' if e.get('NTFY_URL') else ''))
+
+
 # ---------- commands ----------
 def logins():
     e = load()
@@ -606,7 +743,7 @@ def logins():
     print(f"Login for every app: {e['ADMIN_USER']} / {e['ADMIN_PASS']}")
     for a in filter(None, on):
         if PORTS[a]:
-            print(f"  {a:15} {'https' if a == 'vaultwarden' else 'http'}://{ip}:{PORTS[a]}")
+            print(f"  {a:15} {'https' if a == 'vaultwarden' else 'stratum+tcp' if a == 'solopool' else 'http'}://{ip}:{PORTS[a]}")
     notes = {'recyclarr': 'Recyclarr: syncs quality settings every night. To sync now, run: docker exec recyclarr recyclarr sync',
              'cleanuparr': 'Cleanuparr: make your account the first time you open it. Then add Sonarr (http://sonarr:8989),\n'
                            '  Radarr (http://radarr:7878) and qBittorrent (http://gluetun:8080, same login as above).\n'
@@ -623,7 +760,17 @@ def logins():
                        '  like Books/Dune or Comics/Saga. Kavita finds new ones by itself.',
              'immich': 'Immich: make your own account the first time you open it.',
              'vaultwarden': "Vaultwarden: make your account on first visit. Your browser warns about the certificate; that's expected at home.",
-             'pihole': f'Pi-hole: to block ads on every device, set your router\'s DNS server to {ip}. Its password is the one above.'}
+             'pihole': f'Pi-hole: to block ads on every device, set your router\'s DNS server to {ip}. Its password is the one above.',
+             'paperless': 'Paperless-ngx: signs in with the login above. Drop scans and PDFs in the Paperless/Inbox folder in your\n'
+                          '  media folder; it reads each page, files it and empties the Inbox.',
+             'stirling-pdf': 'Stirling PDF: signs in with the login above. Nothing you open in it leaves your computer.',
+             'romm': 'RomM: signs in with the login above. Put games in Games/roms in your media folder, one folder per\n'
+                     '  system, like Games/roms/snes or Games/roms/n64, then press Scan in RomM.',
+             'dozzle': 'Dozzle: signs in with the login above and shows every app\'s log as it happens.',
+             'minersentinel': 'MinerSentinel: signs in with the login above. Add more miners under Settings, then Devices.',
+             'solopool': f"Solo pool: in each miner's pool settings, use stratum+tcp://{ip}:3333, your Bitcoin Cash address\n"
+                         f"  (starts with 1) as the user, with .name on the end for each miner, like 1abc....bitaxe1, and x as the\n"
+                         f"  password. A block it finds pays that address, with no pool fee.\n  {node() if 'solopool' in on else ''}"}
     for a, n in notes.items():
         if a in on:
             print(n)
@@ -740,10 +887,10 @@ def check():
     apps = []
     for svc, c in sorted(cfg.get('services', {}).items()):
         img = c.get('image', '')
-        if not img or img == 'benchbox' or svc.startswith('immich-'):
+        if not img or img in ('benchbox', CKPOOL) or svc.startswith(('immich-', 'ms-')):  # built here, or updated with their app
             continue
         r = subprocess.run(['docker', 'image', 'inspect', '-f', '{{json .RepoDigests}}', img], capture_output=True, text=True)
-        have = {d.split('@')[-1] for d in json.loads(r.stdout or 'null') or []}
+        have = {d.split('@')[-1] for d in json.loads(r.stdout.strip() or 'null') or []}  # empty when the image isn't here yet
         now = digest(img)
         if have and now and now not in have:
             apps.append(svc)
@@ -922,12 +1069,18 @@ def main(cmd='', app=''):
     elif cmd == 'enable':
         if app == 'tailscale' and hosttailscale():
             sys.exit("Tailscale is already on this computer, so BenchBox doesn't need its own. Your apps already work away from home.")
+        e = load()
+        extras(e, {app})
+        save(e)
         profiles('add', app)
         prepare(load())
         dc('up', '-d', '--quiet-pull')
         wire()
         if app == 'tailscale':
             tailscale()
+        elif app == 'solopool':
+            print(f"The solo pool is on. Its node is catching up now; see how far with: benchbox logins\n"
+                  f"Point your miners at stratum+tcp://{lanip()}:3333 once it has caught up.")
         elif PORTS[app]:
             print(f"{NICE.get(app, app.title())} is on: http://{lanip()}:{PORTS[app]}   (more: benchbox logins)")
     elif cmd == 'keys':

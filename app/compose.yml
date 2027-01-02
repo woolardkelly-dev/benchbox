@@ -473,6 +473,212 @@ services:
     ports:
       - 3001:3001
 
+  paperless:
+    profiles: [paperless]
+    image: paperlessngx/paperless-ngx:latest
+    container_name: paperless
+    labels:
+      com.getarcaneapp.arcane.icon: paperless-ngx
+    restart: unless-stopped
+    environment:
+      USERMAP_UID: ${PUID}
+      USERMAP_GID: ${PGID}
+      PAPERLESS_TIME_ZONE: ${TZ}
+      PAPERLESS_REDIS: redis://paperless-redis:6379
+      PAPERLESS_DBHOST: paperless-db
+      PAPERLESS_DBPASS: ${PAPERLESS_DB_PASS:-}
+      PAPERLESS_SECRET_KEY: ${PAPERLESS_SECRET:-}
+      PAPERLESS_ADMIN_USER: ${ADMIN_USER}      # made the first time it starts; your login for the other apps
+      PAPERLESS_ADMIN_PASSWORD: ${ADMIN_PASS}
+      PAPERLESS_CONSUMER_POLLING: 60           # looks in the Inbox every minute, for drives where it can't see changes
+      PAPERLESS_BIND_ADDR: 0.0.0.0             # IPv4, so it starts on computers without IPv6 too
+    volumes:
+      - ./config/paperless/data:/usr/src/paperless/data
+      - ${DATA}/Paperless/Files:/usr/src/paperless/media   # your filed documents
+      - ${DATA}/Paperless/Inbox:/usr/src/paperless/consume # drop scans here
+    ports:
+      - 8010:8000
+    depends_on: [paperless-db, paperless-redis]
+
+  paperless-redis:
+    profiles: [paperless]
+    image: redis:7-alpine
+    container_name: paperless-redis
+    restart: unless-stopped
+
+  paperless-db:
+    profiles: [paperless]
+    image: postgres:17-alpine
+    container_name: paperless-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: paperless
+      POSTGRES_USER: paperless
+      POSTGRES_PASSWORD: ${PAPERLESS_DB_PASS:-}
+    volumes:
+      - ./config/paperless-db:/var/lib/postgresql/data
+
+  stirling-pdf:
+    profiles: [stirling-pdf]
+    image: stirlingtools/stirling-pdf:latest
+    container_name: stirling-pdf
+    labels:
+      com.getarcaneapp.arcane.icon: stirling-pdf
+    restart: unless-stopped
+    environment:
+      SECURITY_ENABLELOGIN: "true"
+      SECURITY_INITIALLOGIN_USERNAME: ${ADMIN_USER}
+      SECURITY_INITIALLOGIN_PASSWORD: ${ADMIN_PASS}
+      SYSTEM_ENABLEANALYTICS: "false"
+    volumes:
+      - ./config/stirling-pdf:/configs
+    ports:
+      - 8070:8080
+
+  romm:
+    profiles: [romm]
+    image: rommapp/romm:latest
+    container_name: romm
+    labels:
+      com.getarcaneapp.arcane.icon: romm
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      DB_HOST: romm-db
+      DB_NAME: romm
+      DB_USER: romm
+      DB_PASSWD: ${ROMM_DB_PASS:-}
+      ROMM_AUTH_SECRET_KEY: ${ROMM_SECRET:-}
+      IPV4_ONLY: "true"   # it won't start on computers without IPv6 otherwise, and every BenchBox app is on IPv4
+    volumes:
+      - ${DATA}/Games:/romm/library   # Games/roms/<system>, and Games/bios for systems that need one
+      - ./config/romm/resources:/romm/resources
+      - ./config/romm/assets:/romm/assets
+      - ./config/romm/config:/romm/config
+    ports:
+      - 8095:8080
+    depends_on: [romm-db]
+
+  romm-db:
+    profiles: [romm]
+    image: mariadb:11.8
+    container_name: romm-db
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: ${ROMM_DB_PASS:-}
+      MARIADB_DATABASE: romm
+      MARIADB_USER: romm
+      MARIADB_PASSWORD: ${ROMM_DB_PASS:-}
+    volumes:
+      - ./config/romm-db:/var/lib/mysql
+
+  # Reads the logs of every container on this computer, so it only shows them; it can't change anything.
+  dozzle:
+    profiles: [dozzle]
+    image: amir20/dozzle:latest
+    container_name: dozzle
+    labels:
+      com.getarcaneapp.arcane.icon: dozzle
+    restart: unless-stopped
+    environment:
+      DOZZLE_AUTH_PROVIDER: simple   # the login in config/dozzle/users.yml, your login for the other apps
+      DOZZLE_NO_ANALYTICS: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./config/dozzle:/data
+    ports:
+      - 9999:8080
+
+  # ----- Mining -----
+  # MinerSentinel watches Bitaxe, NerdQAxe, NMAxe and Avalon miners on your network: hashrate, heat, power, best share.
+  minersentinel:
+    profiles: [minersentinel]
+    image: dcbert/minersentinel-frontend:latest
+    container_name: minersentinel
+    labels:
+      com.getarcaneapp.arcane.icon: https://kellysworkbench.com/benchbox/icon.png
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: ms-api
+    ports:
+      - 3080:80
+    depends_on: [ms-api]
+
+  ms-api:
+    profiles: [minersentinel]
+    image: dcbert/minersentinel-backend:latest
+    container_name: ms-api
+    restart: unless-stopped
+    environment: &ms
+      TZ: ${TZ}
+      POSTGRES_HOST: ms-db
+      POSTGRES_DB: minersentinel
+      POSTGRES_USER: minersentinel
+      POSTGRES_PASSWORD: ${MS_DB_PASS:-}
+      DJANGO_SECRET_KEY: ${MS_SECRET:-}
+      ALLOWED_HOSTS: "*"               # opened only from your own network, at any of the server's names
+      DATA_SERVICE_URL: http://ms-collector:5000
+      NTFY_URL: ${NTFY_URL:-}          # miner alerts go where benchbox notify sends update alerts
+      DJANGO_SUPERUSER_USERNAME: ${ADMIN_USER}   # made the first time; your login for the other apps
+      DJANGO_SUPERUSER_PASSWORD: ${ADMIN_PASS}
+      DJANGO_SUPERUSER_EMAIL: ${ADMIN_USER}@benchbox.home
+    command: >
+      sh -c "python manage.py migrate && python manage.py collectstatic --noinput &&
+             (python manage.py createsuperuser --no-input || true) &&
+             gunicorn minersentinel.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 120"
+    depends_on: [ms-db]
+
+  ms-collector:
+    profiles: [minersentinel]
+    image: dcbert/minersentinel-data-service:latest
+    container_name: ms-collector
+    restart: unless-stopped
+    environment: *ms
+    depends_on: [ms-db, ms-api]
+
+  ms-db:
+    profiles: [minersentinel]
+    image: postgres:17-alpine
+    container_name: ms-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: minersentinel
+      POSTGRES_USER: minersentinel
+      POSTGRES_PASSWORD: ${MS_DB_PASS:-}
+    volumes:
+      - ./config/minersentinel-db:/var/lib/postgresql/data
+
+  # Your own solo pool: ckpool in solo mode, with a Bitcoin Cash Node to build work from. The node keeps only the newest
+  # 10 GB of blocks (pruned), which is all a pool needs, but it reads the whole chain once to catch up the first time.
+  solopool:
+    profiles: [solopool]
+    image: benchbox-ckpool:c7f288b
+    pull_policy: never
+    container_name: solopool
+    labels:
+      com.getarcaneapp.arcane.icon: https://kellysworkbench.com/benchbox/icon.png
+    restart: unless-stopped
+    volumes:
+      - ./config/ckpool/ckpool.conf:/config/ckpool.conf:ro
+      - ./config/ckpool/logs:/logs
+    ports:
+      - 3333:3333   # miners connect here
+    depends_on: [bchn]
+
+  bchn:
+    profiles: [solopool]
+    image: zquestz/bitcoin-cash-node:latest
+    container_name: bchn
+    restart: unless-stopped
+    stop_grace_period: 2m   # lets the node save its place; a hard stop makes it recheck for a long time
+    environment:
+      BITCOIN_RPC_USER: benchbox
+      BITCOIN_RPC_PASSWORD: ${BCH_RPC_PASS:-}
+    command: ["bitcoind", "-prune=10000", "-dbcache=1000", "-usecashaddr=0", "-rpcbind=0.0.0.0", "-rpcallowip=0.0.0.0/0",
+              "-rpcuser=benchbox", "-rpcpassword=${BCH_RPC_PASS:-}", "-zmqpubhashblock=tcp://0.0.0.0:28332"]
+    volumes:
+      - ${DATA}/BCH-node:/data
+
   # Reach your apps away from home: any phone or computer signed in to your Tailscale opens them by the name benchbox.
   # It shares the server's network so every app's port works over Tailscale, and it changes nothing else on the server.
   tailscale:

@@ -29,6 +29,13 @@ Needs a Linux machine. Docker is installed if it's missing. Setup asks for a med
   - **Vaultwarden** (port 8443): a password vault that works with the Bitwarden apps. It runs on https with a certificate BenchBox makes itself, so browsers show a warning the first time; that's expected. The Bitwarden phone apps and browser extensions only connect once the server has a certificate they trust, for example through a reverse proxy with a real domain. The web vault works without one.
   - **Tailscale:** opens your apps away from home. Make a free Tailscale account, put the Tailscale app on your phone, and sign in to the same account. Then open `http://benchbox:8096` for Jellyfin, or `http://benchbox:8888` for the dashboard, from anywhere. Setup asks for an auth key (Tailscale admin page, Settings, Keys), or press Enter and BenchBox prints a sign-in link. `benchbox tailscale` shows the link or the address any time. If Tailscale is already installed on the server, BenchBox uses that and skips its own.
   - **Pi-hole** (admin on port 8053): blocks ads for every device in the house. Set your router's DNS server to the BenchBox server's IP to turn it on. The admin password is your BenchBox password.
+  - **Paperless-ngx** (port 8010): files your scanned paperwork and reads every page, so you can search it. It signs in with your BenchBox login. Drop scans and PDFs in the Paperless/Inbox folder in your media folder; it files them in Paperless/Files and empties the Inbox.
+  - **Stirling PDF** (port 8070): PDF tools in the browser, like merge, split, sign, shrink and convert. It signs in with your BenchBox login, and nothing you open in it leaves your computer.
+  - **RomM** (port 8095): your retro game library, with box art, playable in the browser. It signs in with your BenchBox login. Put games in Games/roms in your media folder, one folder per system, like `Games/roms/snes`, then press Scan in RomM.
+  - **Dozzle** (port 9999): every app's log, live in the browser, for when something goes wrong. It signs in with your BenchBox login and can only read, not change anything.
+- **Optional mining apps (off unless you say yes):**
+  - **MinerSentinel** (port 3080): watches your Bitaxe, NerdQAxe, NMAxe and Avalon miners: hashrate, heat, power, best share, with history. It signs in with your BenchBox login. Setup asks for your miners' addresses and adds them; add more later under Settings, then Devices. If you set up `benchbox notify`, its alerts go to the same phone topic. The dashboard shows how many miners are up and their total hashrate.
+  - **Solo pool** (miners connect on port 3333): your own Bitcoin Cash solo pool, ckpool, with its own Bitcoin Cash Node. Point your miners at `stratum+tcp://<server>:3333` with your Bitcoin Cash address as the user (the legacy kind that starts with 1, with `.name` on the end for each miner) and `x` as the password. A block one of them finds pays that address in full, with no pool fee. The node keeps only the newest 10 GB of blocks, so it needs about 30 GB in all, in a BCH-node folder in your media folder. The first time, it reads the whole chain to catch up, which takes a day or more; until then the pool gives miners no work. `benchbox logins` and the dashboard show how far it has got. BenchBox builds ckpool on your computer from a pinned version of its source the first time, which takes a few minutes.
 - **Kill switch:** qBittorrent has no network of its own; it uses Gluetun's, and Gluetun's firewall blocks everything outside the VPN. If the VPN drops or Gluetun stops, torrents stop until it's back. SABnzbd isn't behind the VPN, since Usenet uses its own encryption.
 - **VPN:** any provider Gluetun supports. Port forwarding into qBittorrent is turned on for PIA and ProtonVPN.
 - **Your own VPN:** type `custom` as the provider and give the path to a WireGuard `.conf` or OpenVPN `.ovpn` file. That works for your own server (on a VPS, for example) or any provider that gives you a settings file. BenchBox reads the keys and server address from it. If you opened a port on your server for torrents, enter it and BenchBox lets it through the VPN and sets qBittorrent to use it. The server should be outside your home, or your downloads aren't hidden from your internet provider. An `.ovpn` file needs its certificates inside it.
@@ -62,6 +69,8 @@ The containers carry Arcane icon labels, and the dashboard has a health check, s
 - Unpackerr given the keys for Sonarr, Radarr and Lidarr, and Recyclarr given the keys for Sonarr and Radarr.
 - Nextcloud set up with your login, its own database and your server's address.
 - Navidrome and Kavita set up with your login, Navidrome playing your Music folder and Kavita with Books and Comics libraries.
+- Paperless-ngx, Stirling PDF, RomM and Dozzle set up with your login.
+- MinerSentinel set up with your login and your miners, and the solo pool connected to its node with a password of its own.
 
 Left for you: indexers in Prowlarr, your Usenet server in SABnzbd, and first-time setup in Bazarr, Seerr, Cleanuparr, Audiobookshelf, Home Assistant and Uptime Kuma.
 
@@ -106,7 +115,8 @@ It asks you to type yes, then removes every BenchBox app and image. It asks whet
     benchbox install | up | update | upgrade | wire | status | logins | keys
     benchbox backup | restore | check | notify <url|off> | tailscale
     benchbox enable <app>     # jellyfin, sabnzbd, lidarr, bazarr, seerr, unpackerr, recyclarr, cleanuparr,
-                              # audiobookshelf, navidrome, kavita, immich, vaultwarden, pihole, nextcloud, home-assistant, uptime-kuma, tailscale
+                              # audiobookshelf, navidrome, kavita, immich, vaultwarden, pihole, nextcloud, home-assistant, uptime-kuma,
+                              # paperless, stirling-pdf, romm, dozzle, minersentinel, solopool, tailscale
     benchbox disable <app>
     sudo benchbox uninstall
 

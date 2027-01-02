@@ -296,8 +296,8 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
   const size = b => { const u = ['B','KB','MB','GB','TB']; let i = 0; b = +b || 0; while (b >= 1000 && i < 4) { b /= 1000; i++; } return (b < 10 && i ? b.toFixed(1) : Math.round(b)) + ' ' + u[i]; };
   const speed = b => size(b) + '/s';
   const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
-  const group = id => ['jellyfin', 'seerr', 'audiobookshelf', 'navidrome', 'kavita'].includes(id) ? 'Watch' : ['gluetun', 'qbittorrent', 'sabnzbd', 'byparr', 'unpackerr', 'cleanuparr'].includes(id) ? 'Download'
-    : ['immich', 'vaultwarden', 'pihole', 'nextcloud', 'home-assistant', 'uptime-kuma', 'tailscale'].includes(id) ? 'Home' : 'Find';
+  const group = id => ['minersentinel', 'solopool'].includes(id) ? 'Mine' : ['jellyfin', 'seerr', 'audiobookshelf', 'navidrome', 'kavita', 'romm'].includes(id) ? 'Watch' : ['gluetun', 'qbittorrent', 'sabnzbd', 'byparr', 'unpackerr', 'cleanuparr'].includes(id) ? 'Download'
+    : ['immich', 'vaultwarden', 'pihole', 'nextcloud', 'home-assistant', 'uptime-kuma', 'paperless', 'stirling-pdf', 'dozzle', 'tailscale'].includes(id) ? 'Home' : 'Find';
 
   const pt = (a, r) => [60 + r * Math.cos(a), 60 + r * Math.sin(a)].map(n => n.toFixed(1)).join(' ');
   const arc = (from, to, r) => `M${pt(from, r)} A${r} ${r} 0 ${to - from > Math.PI ? 1 : 0} 1 ${pt(to, r)}`;
@@ -331,6 +331,7 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
       ['audiobookshelf', 'Audiobookshelf', 13378, 'Audiobooks and podcasts', []],
       ['navidrome', 'Navidrome', 4533, 'Your music, on your phone and in the browser', [['Songs', 1284, 'num']]],
       ['kavita', 'Kavita', 5000, 'Ebooks, comics and manga', [['Series', 37, 'num'], ['Files', 212, 'num']]],
+      ['romm', 'RomM', 8095, 'Your retro games, in the browser', []],
       ['sonarr', 'Sonarr', 8989, 'TV shows', [['Shows', 48, 'num'], ['Missing', 3, 'warn'], ['Queued', 1, 'num']]],
       ['radarr', 'Radarr', 7878, 'Movies', [['Movies', 312, 'num'], ['Missing', 0, 'warn'], ['Queued', 1, 'num']]],
       ['lidarr', 'Lidarr', 8686, 'Music', [['Artists', 41, 'num'], ['Missing', 5, 'warn'], ['Queued', 0, 'num']]],
@@ -348,6 +349,11 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
       ['nextcloud', 'Nextcloud', 8090, 'Your files, calendars and contacts', []],
       ['home-assistant', 'Home Assistant', 8123, 'Your smart home', []],
       ['uptime-kuma', 'Uptime Kuma', 3001, 'Tells you when a site goes down', []],
+      ['paperless', 'Paperless-ngx', 8010, 'Your paperwork, filed and searchable', []],
+      ['stirling-pdf', 'Stirling PDF', 8070, 'PDF tools in the browser', []],
+      ['dozzle', 'Dozzle', 9999, "Every app's log, live", []],
+      ['minersentinel', 'MinerSentinel', 3080, 'Watches your miners', [['Miners', '3 of 3', 'text'], ['Hashrate', '5.42 TH/s', 'text']]],
+      ['solopool', 'Solo pool', null, 'Your own Bitcoin Cash pool and node', [['Node', 'Caught up', 'text'], ['Miners', 3, 'num'], ['Hashrate', '5.38TH/s', 'text']]],
       ['tailscale', 'Tailscale', null, 'Opens your apps away from home', [['From', 'Anywhere', 'text']], 'Connected']
     ].map(([id, name, port, about, stats, state]) => ({id, name, port, about, stats, state, on: true, up: true, group: group(id)})),
     updates: {apps: ['sonarr', 'radarr'], benchbox: ''},
@@ -361,7 +367,8 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
     const link = tag === 'a' ? ` href="${a.id === 'vaultwarden' ? 'https' : 'http'}://${esc(host)}:${+a.port}" target="_blank" rel="noopener" title="Open ${esc(a.name)}"` : '';
     const meta = off ? `<span>Not installed</span><span>benchbox enable ${esc(a.id)}</span>`
       : a.port ? `<span>port ${+a.port}</span><span>Open ›</span>` : a.id === 'tailscale' ? `<span>Use the name benchbox</span><span>Away</span>`
-      : `<span>Downloads go through it</span><span>VPN</span>`;
+      : a.id === 'solopool' ? `<span>port 3333</span><span>For miners</span>`
+      : a.id === 'gluetun' ? `<span>Downloads go through it</span><span>VPN</span>` : `<span>No page of its own</span><span>Works by itself</span>`;
     const stats = !off && a.up && a.stats && a.stats.length ? `<span class="stats">${a.stats.map(st =>
       `<span class="${st[2] === 'warn' && st[1] > 0 ? 'hi' : st[2] === 'bad' && st[1] > 0 ? 'alarm' : ''}"><b>${esc(statVal(st))}</b>${esc(st[0])}</span>`).join('')}</span>` : '';
     return `<${tag} class="box${off ? ' off' : a.up ? '' : ' down'}${tag === 'a' ? '' : ' fixed'}"${link}>
@@ -371,7 +378,7 @@ dt{color:var(--faint)}dd{margin:0;text-align:right;font:16px var(--mono)}
   };
   const drawApps = () => {
     const list = data.apps.filter(a => !query || (a.name + ' ' + a.about).toLowerCase().includes(query));
-    const groups = ['Watch', 'Find', 'Download', 'Home'].map(g => [g, list.filter(a => (a.group || group(a.id)) === g)]).filter(([, l]) => l.length);
+    const groups = ['Watch', 'Find', 'Download', 'Home', 'Mine'].map(g => [g, list.filter(a => (a.group || group(a.id)) === g)]).filter(([, l]) => l.length);
     $('apps').innerHTML = groups.map(([g, l]) => {
       const on = l.filter(a => a.on !== false), ok = on.filter(a => a.up).length;
       return `<div class="group"><h2>${g}<em class="${ok === on.length ? '' : 'bad'}">${ok} of ${on.length} healthy</em></h2><div class="boxes">${l.map(tile).join('')}</div></div>`;

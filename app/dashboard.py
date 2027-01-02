@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """BenchBox dashboard: one page with every app, the server's health, the VPN, downloads and new media."""
-import collections, glob, hmac, json, os, re, ssl, threading, time, urllib.error, urllib.parse, urllib.request
+import base64, collections, glob, hmac, json, os, re, ssl, threading, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -11,6 +11,7 @@ APPS = [('jellyfin', 'Jellyfin', 'jellyfin', 'jellyfin:8096', 8096, 'Watch movie
         ('audiobookshelf', 'Audiobookshelf', 'audiobookshelf', 'audiobookshelf:80', 13378, 'Audiobooks and podcasts', 'Watch'),
         ('navidrome', 'Navidrome', 'navidrome', 'navidrome:4533', 4533, 'Your music, on your phone and in the browser', 'Watch'),
         ('kavita', 'Kavita', 'kavita', 'kavita:5000', 5000, 'Ebooks, comics and manga', 'Watch'),
+        ('romm', 'RomM', 'romm', 'romm:8080', 8095, 'Your retro games, in the browser', 'Watch'),
         ('sonarr', 'Sonarr', None, 'sonarr:8989', 8989, 'TV shows', 'Find'),
         ('radarr', 'Radarr', None, 'radarr:7878', 7878, 'Movies', 'Find'),
         ('lidarr', 'Lidarr', 'lidarr', 'lidarr:8686', 8686, 'Music', 'Find'),
@@ -28,6 +29,11 @@ APPS = [('jellyfin', 'Jellyfin', 'jellyfin', 'jellyfin:8096', 8096, 'Watch movie
         ('nextcloud', 'Nextcloud', 'nextcloud', 'nextcloud:80', 8090, 'Your files, calendars and contacts', 'Home'),
         ('home-assistant', 'Home Assistant', 'home-assistant', 'LAN:8123', 8123, 'Your smart home', 'Home'),
         ('uptime-kuma', 'Uptime Kuma', 'uptime-kuma', 'uptime-kuma:3001', 3001, 'Tells you when a site goes down', 'Home'),
+        ('paperless', 'Paperless-ngx', 'paperless', 'paperless:8000', 8010, 'Your paperwork, filed and searchable', 'Home'),
+        ('stirling-pdf', 'Stirling PDF', 'stirling-pdf', 'stirling-pdf:8080', 8070, 'PDF tools in the browser', 'Home'),
+        ('dozzle', 'Dozzle', 'dozzle', 'dozzle:8080', 9999, "Every app's log, live", 'Home'),
+        ('minersentinel', 'MinerSentinel', 'minersentinel', 'minersentinel:80', 3080, 'Watches your miners', 'Mine'),
+        ('solopool', 'Solo pool', 'solopool', 'bchn:8332', None, 'Your own Bitcoin Cash pool and node', 'Mine'),
         ('tailscale', 'Tailscale', 'tailscale', None, None, 'Opens your apps away from home', 'Home')]
 SELF = ssl.create_default_context()
 SELF.check_hostname, SELF.verify_mode = False, ssl.CERT_NONE  # Vaultwarden's own certificate, made by benchbox
@@ -248,9 +254,46 @@ def updates():
         return None
 
 
+def miners(e):  # straight from each miner's own AxeOS page, the way MinerSentinel reads them
+    ips = [x for x in e.get('MINERS', '').split(',') if x]
+    def one(ip):
+        try:
+            return getj(f'http://{ip}/api/system/info', timeout=3)
+        except (OSError, ValueError):
+            return None
+    with ThreadPoolExecutor(max(1, len(ips))) as ex:
+        got = [x for x in ex.map(one, ips) if x]
+    return ips, got
+
+
+def node(e):  # the solo pool's node: how far it has caught up
+    body = json.dumps({'method': 'getblockchaininfo', 'params': [], 'id': 1}).encode()
+    auth = base64.b64encode(f"benchbox:{e.get('BCH_RPC_PASS', '')}".encode()).decode()
+    return getj('http://bchn:8332/', data=body, headers={'Authorization': 'Basic ' + auth, 'Content-Type': 'application/json'})['result']
+
+
+def hashrate(gh):  # GH/s in the biggest unit that reads well
+    return f'{gh / 1000:.2f} TH/s' if gh >= 1000 else f'{gh:.0f} GH/s'
+
+
 def stats(app, e):
     """A few numbers for each app's status box, as [label, value, kind]."""
     try:
+        if app == 'minersentinel':
+            ips, got = miners(e)
+            if not ips:
+                return []
+            return [['Miners', f'{len(got)} of {len(ips)}', 'text'],
+                    ['Hashrate', hashrate(sum(float(x.get('hashRate') or 0) for x in got)), 'text']]
+        if app == 'solopool':
+            n = node(e)
+            out = [['Node', 'Caught up' if not n.get('initialblockdownload') else f"{100 * n.get('verificationprogress', 0):.1f}%", 'text']]
+            try:  # ckpool's own status file: miners connected, then the pool's hashrate
+                lines = [json.loads(l) for l in open(f'{S}/config/ckpool/logs/pool/pool.status')]
+                out += [['Miners', lines[0].get('Workers', 0), 'num'], ['Hashrate', lines[1].get('hashrate5m', '0') + 'H/s', 'text']]
+            except (OSError, ValueError, IndexError):
+                pass
+            return out
         if app == 'pihole':
             q = pihole('stats/summary', e)['queries']
             return [['Blocked today', q['blocked'], 'num'], ['Of all', f"{q['percent_blocked']:.0f}%", 'text']]
